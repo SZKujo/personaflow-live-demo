@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101010">
+<title>PersonaFlow · 人格流实时交互引擎</title>
+<link rel="stylesheet" href="brand.css">
+<link rel="stylesheet" href="styles.css">
+<script defer src="state.js"></script>
+<script defer src="collections.js"></script>
+<script defer src="showcase-data.js"></script>
+<script defer src="demo-data.js"></script>
+<script defer src="director.js"></script>
+<script defer src="workspace.js"></script>
+<script defer src="dialogs.js"></script>
+<script defer src="distribution.js"></script>
+<script defer src="room-interactions.js"></script>
+<script defer src="actions.js"></script>
+<script defer src="media-transition.js"></script>
+<script defer src="gift-programs.js"></script>
+<script defer src="analytics.js"></script>
+<script defer src="hotspots.js"></script>
+<script defer src="memories.js"></script>
+<script defer src="followups.js"></script>
+<script defer src="operations.js"></script>
+<script defer src="role-media.js"></script>
+<script defer src="roles.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#programs" aria-label="PersonaFlow 节目管理">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span><strong>PersonaFlow</strong><small>人格流实时交互引擎</small></span>
+    </a>
+    <nav id="nav" aria-label="功能导航"></nav>
+    <div class="sidebar-foot"><span class="avatar operator">林</span><span><b>林舟</b><small>导播工作区</small></span><button class="icon-button" data-action="reset" title="重置演示" aria-label="重置演示">↻</button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div id="crumb" class="breadcrumbs"></div><span class="top-right"><span class="demo">示例数据</span><button class="btn sub small" data-action="sample-tools" id="sample-tools" aria-pressed="false">样例工具</button><button class="btn sub small" data-action="help">操作指引</button></span></header>
+    <nav id="room-nav" aria-label="直播间页面" hidden></nav>
+    <p class="storage-warning" id="storage-warning" role="status" hidden>本次操作暂未保存。浏览器存储不可用或空间不足。</p>
+    <main id="app"></main>
+  </div>
+</div>
+<dialog id="modal" aria-labelledby="modal-title"></dialog>
+<div id="toast" class="toast" role="status"></div>
+</body>
+</html>

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080808">
+  <meta name="description" content="调台浏览 PersonaFlow 的四个示例直播间。">
+  <title>PersonaFlow</title>
+  <script>
+    if (/^#(?:programs|assets|strategies|hotspots|channels|director|analytics|replay|memory|viewers)$|^#room\//.test(location.hash)) {
+      location.replace("workbench.html" + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="brand.css">
+  <link rel="stylesheet" href="home.css">
+  <script src="showcase-data.js" defer></script>
+  <script src="assets/three.min.js" defer></script>
+  <script src="assets/home-textures.js" defer></script>
+  <script src="home-scene.js" defer></script>
+  <script src="home.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="monitor" id="monitor" aria-label="PersonaFlow 直播监看器">
+      <div class="monitor-screen" id="monitor-screen">
+        <div class="room-stage" id="room-stage" role="group" aria-label="直播间选台" aria-describedby="stage-guide" tabindex="0">
+          <div class="flat-deck" id="flat-deck" aria-hidden="true"></div>
+          <canvas class="room-canvas" id="room-canvas" aria-hidden="true"></canvas>
+        </div>
+        <canvas class="scanlines" id="scanlines" aria-hidden="true"></canvas>
+        <div class="glass" aria-hidden="true"></div>
+        <canvas class="glass-rim" id="glass-rim" aria-hidden="true"></canvas>
+        <div class="cursor-caption" id="cursor-caption" aria-hidden="true"><span></span></div>
+
+        <header class="monitor-header" id="monitor-header">
+          <div class="top-readouts">
+            <a class="work-link" href="workbench.html#programs"><i aria-hidden="true"></i>导播台</a>
+            <time id="session-clock" aria-label="监看时长">00:00:00</time>
+          </div>
+          <a class="home-brand" href="index.html" aria-label="PersonaFlow 产品首页">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <strong>PersonaFlow</strong>
+          </a>
+        </header>
+
+        <div class="room-caption" id="room-caption" aria-live="polite" aria-atomic="true">
+          <h1 id="room-title"><a id="open-room" href="workbench.html#room/p1/director">深夜聊聊</a></h1>
+          <p id="room-description">说说今天没来得及说的话。嘉欣会听你慢慢讲，也聊聊一天里值得留住的小事。</p>
+          <p id="room-host">嘉欣 / 情感陪伴</p>
+        </div>
+
+        <footer class="monitor-footer" id="monitor-footer">
+          <div class="bottom-readouts">
+            <time id="monitor-date" aria-label="本地日期"></time>
+            <button type="button" class="mono-button" id="mono-button" aria-label="黑白模式" aria-pressed="false">B&amp;W <span id="mono-state">[OFF]</span></button>
+          </div>
+          <span class="source-label">SOURCE <output id="monitor-source">—</output></span>
+        </footer>
+        <p class="visually-hidden" id="stage-guide">滚动、拖动或按左右方向键换台，按回车键打开当前直播间。</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
