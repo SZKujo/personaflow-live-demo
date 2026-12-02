@@ -195,7 +195,7 @@ PF.restoreDistribution = data => {
     const defaultDance = program.id === "p1" && program.segments.find(part => part.id === "s3" && part.type === "预制" && part.clip === dance.id);
     if (defaultDance?.length === 20) defaultDance.length = Math.ceil(dance.length);
     for (const job of room?.giftJobs ?? []) {
-      if (job.item?.id !== dance.id || job.item.video || ["returning","done","cancelled","failed"].includes(job.phase)) continue;
+      if (job.item?.id !== dance.id || job.item.video === dance.video || ["returning","done","cancelled","failed"].includes(job.phase)) continue;
       const {video,image,endImage,length} = dance;
       Object.assign(job.item,{video,image,endImage,length});
       if (job.phase === "playing") job.nextAt = job.onAirAt + length * 1000;

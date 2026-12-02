@@ -11,7 +11,7 @@ PF.distributionLabels = {shared:"公共流",smart:"智能推流"};
 PF.distributionMode = program => program.distribution === "smart" ? "smart" : "shared";
 PF.clips = [
   {id:"clip1", roleId:"jiaxin", name:"嘉欣 · 一小段舞", kind:"舞蹈", length:30.8, detail:"预制视频 · 舞蹈表演",
-    video:"assets/jiaxin才艺.mp4", image:"assets/jiaxin-dance-poster.jpg", endImage:"assets/jiaxin-dance-end.jpg"},
+    video:"assets/jiaxin-talent.mp4", image:"assets/jiaxin-dance-poster.jpg", endImage:"assets/jiaxin-dance-end.jpg"},
   {id:"clip2", roleId:"ache", name:"阿澈 · 给晚归的人", kind:"吉他弹唱", length:30, detail:"原创副歌 · 才艺表演", image:"assets/sing.jpg"},
   {id:"clip3", name:"稍后回来", kind:"备播", length:15, detail:"模型异常时使用"}
 ];

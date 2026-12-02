@@ -11,8 +11,41 @@ PF.previewClip = (clip,startedAt,loop = false) => {
   const still = PF.clipStill(clip);
   if (!clip.video) return still;
   return '<div class="clip-video" data-src="' + PF.escape(clip.video) + '" data-start="' + (Number(startedAt) || 0) + '"'
-    + (loop ? ' data-loop' : '') + '>' + still + '</div>';
+    + (loop ? ' data-loop' : '') + '>' + still + '<button type="button" class="btn on-dark clip-play" hidden>播放视频</button></div>';
 };
+
+function clipPrompt(video,label) {
+  video.dataset.prompt = label;
+  const button = video.parentElement?.querySelector(".clip-play");
+  if (!button) return;
+  button.hidden = !label;
+  if (label) button.textContent = label;
+}
+
+function startPreviewVideo(video,room) {
+  const from = video.currentTime;
+  const timeout = setTimeout(() => {
+    if (video.isConnected && !video.ended && (video.paused || video.currentTime <= from + .05)) {
+      clipPrompt(video,video.paused ? "播放视频" : "重试播放");
+    }
+  },4000);
+  video.play().then(() => clearTimeout(timeout)).catch(error => {
+    clearTimeout(timeout);
+    if (!video.isConnected || error.name === "AbortError") return;
+    if (error.name !== "NotAllowedError" || video.muted) {
+      clipPrompt(video,error.name === "NotAllowedError" ? "播放视频" : "重试播放");
+      return;
+    }
+    room.muted = video.muted = true;
+    const monitor = video.closest("#preview")?.querySelector('[data-action="mute"]');
+    if (monitor) {
+      monitor.textContent = "开启监听";
+      monitor.setAttribute("aria-pressed","true");
+    }
+    PF.save();
+    startPreviewVideo(video,room);
+  });
+}
 
 PF.mountPreviewVideo = (root,previous) => {
   const slot = root.querySelector("#preview .clip-video");
@@ -33,27 +66,33 @@ PF.mountPreviewVideo = (root,previous) => {
     video.playsInline = true;
     video.loop = loop;
     video.preload = "auto";
+    const elapsed = startedAt ? Math.max(0,(Date.now() - startedAt) / 1000) : 0;
     video.addEventListener("loadedmetadata",() => {
-      const elapsed = startedAt ? Math.max(0,(Date.now() - startedAt) / 1000) : 0;
-      if (elapsed > .15 && Number.isFinite(video.duration) && video.duration > 0) {
-        video.currentTime = loop ? elapsed % video.duration : Math.min(elapsed,video.duration);
+      if (elapsed > 1.25 && Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = loop ? elapsed % video.duration : Math.min(elapsed,Math.max(0,video.duration - .1));
       }
     },{once:true});
+    video.addEventListener("playing",() => clipPrompt(video,""));
+    video.addEventListener("stalled",() => {
+      if (video.readyState < video.HAVE_FUTURE_DATA) clipPrompt(video,"重试播放");
+    });
     video.addEventListener("error",() => {
       video.hidden = true;
-      if (video.isConnected) PF.toast("预制视频加载失败，已显示素材封面");
-    },{once:true});
+      clipPrompt(video,"重试播放");
+    });
     video.src = slot.dataset.src;
   }
   video.muted = room.muted;
   slot.append(video);
-  if (!video.paused || video.ended || video.error) return;
-  video.play().catch(error => {
-    if (error.name !== "NotAllowedError" || !video.isConnected || video.muted) return;
-    room.muted = true;
-    video.muted = true;
-    PF.render();
-  });
+  clipPrompt(video,video.dataset.prompt ?? "");
+  slot.querySelector(".clip-play").onclick = () => {
+    const buffering = !video.paused && video.readyState < video.HAVE_FUTURE_DATA;
+    if (video.error || buffering || video.readyState < video.HAVE_CURRENT_DATA) video.load();
+    video.hidden = false;
+    clipPrompt(video,"");
+    startPreviewVideo(video,room);
+  };
+  if (video.paused && !video.ended && !video.error && !video.dataset.prompt) startPreviewVideo(video,room);
 };
 
 PF.performanceBridge = (room,clip,timeout = false) => ({
