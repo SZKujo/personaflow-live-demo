@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101011">
+  <title>PersonaFlow · MVP 演示</title>
+  <link rel="stylesheet" href="../brand.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script>
+  <script defer src="media.js"></script>
+  <script defer src="runtime.js"></script>
+  <script defer src="views.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>PersonaFlow</a>
+      <nav aria-label="工作台">
+        <a href="#programs" data-nav="programs">节目</a>
+        <a href="#roles" data-nav="roles">角色</a>
+      </nav>
+      <a class="back-home" href="../index.html">← 返回首页</a>
+    </aside>
+    <div class="work">
+      <header class="top"><div id="breadcrumbs"></div><div class="buttons" id="top-actions"></div></header>
+      <main id="view" class="main">
+        <p class="empty" id="startup-status" role="status">正在加载工作台…</p>
+        <noscript><p class="empty">请启用浏览器的 JavaScript 后重新打开工作台。</p></noscript>
+      </main>
+    </div>
+  </div>
+  <dialog id="modal"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <script>
+    window.addEventListener("load", () => {
+      const status = document.getElementById("startup-status");
+      if (status) status.textContent = "工作台加载失败。请刷新页面，或从 PersonaFlow 首页重新进入。";
+    });
+  </script>
+</body>
+</html>

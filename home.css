@@ -133,10 +133,12 @@ h1, p { margin: 0; }
 .monitor-header { top: clamp(32px, 6.4vh, 64px); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
 .top-readouts, .bottom-readouts { display: flex; align-items: center; gap: clamp(24px, 8.3vw, 140px); }
 .monitor-footer { bottom: clamp(24px, 4.9vh, 49px); display: flex; justify-content: space-between; align-items: baseline; gap: 10px; color: var(--muted); }
-.work-link, .home-brand, .mono-button, .room-caption a { pointer-events: auto; }
+.work-link, .home-brand, .mono-button, .room-caption a, .mvp-link { pointer-events: auto; }
 .work-link { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .work-link i { width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
 .work-link:hover, .mono-button:hover, .room-caption a:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.mvp-link { justify-self: end; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid #ffffff52; border-radius: 5px; color: #f0f0ef; font-weight: 650; white-space: nowrap; text-decoration: none; }
+.mvp-link:hover, .mvp-link:focus-visible { background: #ffffff20; border-color: #ffffffa0; }
 #session-clock, #monitor-date { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-brand { --brand-size: 29px; --brand-radius: 8px; display: inline-flex; align-items: center; gap: 8px; justify-self: center; font: 700 clamp(16px, 1.8vw, 26px)/1 system-ui, sans-serif; letter-spacing: -.055em; }
 .mono-button { padding: 3px 0; background: none; border: 0; color: var(--muted); white-space: nowrap; }

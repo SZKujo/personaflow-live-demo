@@ -5,6 +5,7 @@
 !/*.css
 !/*.js
 !/vercel.json
+!/mvp/
 !/assets/
 /assets/*
 !/assets/ache.jpg
