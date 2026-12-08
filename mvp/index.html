@@ -18,15 +18,15 @@
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>PersonaFlow</a>
-      <nav aria-label="工作台">
+      <nav id="workbench-nav" aria-label="工作台" hidden>
         <a href="#programs" data-nav="programs">节目</a>
         <a href="#roles" data-nav="roles">角色</a>
       </nav>
-      <div id="account-access" class="account-access"></div>
+      <div id="account-access" class="account-access" hidden></div>
       <a class="back-home" href="../index.html">← 返回首页</a>
     </aside>
     <div class="work">
-      <header class="top"><div id="breadcrumbs"></div><div class="buttons" id="top-actions"></div></header>
+      <header id="workbench-top" class="top" hidden><div id="breadcrumbs"></div><div class="buttons" id="top-actions"></div></header>
       <main id="view" class="main">
         <p class="empty" id="startup-status" role="status">正在加载工作台…</p>
         <noscript><p class="empty">请启用浏览器的 JavaScript 后重新打开工作台。</p></noscript>

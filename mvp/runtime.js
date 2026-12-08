@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { SESSION_KEY, accountKey, clone, getDuration, makeId, normalizeProgram } = globalThis.PersonaFlowMvp;
+  const { SESSION_KEY, accountKey, clone, getDuration, makeId, normalizeProgram, roleReferenceId, triggerUsesCount } = globalThis.PersonaFlowMvp;
 
   const eventLabels = {
     waiting: "待回应", manual: "待人工", playing: "模拟执行中", completed: "模拟已回应",
@@ -40,8 +40,7 @@
         const { checks, mode, phase } = s;
         s.program = normalizeProgram(s.program);
         s.counters ??= {};
-        s.followed ??= [];
-        s.appearanceId ??= s.role.appearance;
+        s.appearanceId ??= roleReferenceId(s.role);
         s.baseInteraction ??= clone(s.program.interaction);
         s.interactionSource ??= "program";
         checks.live ??= mode === "formal" && ["running", "awaiting_stop"].includes(phase);
@@ -77,7 +76,7 @@
         },
         index: 0, visit: makeId(), startedAt: 0, cursor: 0, task: null, clipEnded: false,
         automatic: true, autoReplies: true, events: [], attention: "", topic: "",
-        appearanceId: role.appearance, counters: {}, followed: [],
+        appearanceId: roleReferenceId(role), counters: {},
         baseInteraction: clone(snapshot.interaction), interactionSource: "program",
       };
       this.commit();
@@ -225,27 +224,26 @@
       } else {
         const repeat = input.type === "comment" && s.events.some(event => event.visit === s.visit && event.viewer === input.viewer &&
           event.text === input.text && now - event.createdAt < giftWindow);
-        const followed = input.type === "follow" && s.followed.includes(input.viewer);
-        if (input.type === "follow" && eligible && !followed) s.followed.push(input.viewer);
-        const skip = eligible && (followed || repeat || matchesRule(input.text, s.program.interaction.skip) ||
+        const skip = eligible && (repeat || matchesRule(input.text, s.program.interaction.skip) ||
           ["刷屏", "身份证", "手机号", "联系方式"].some(word => input.text?.includes(word)));
         const requiresReview = input.text?.startsWith("待确认");
         let status = skip ? "skipped" : "display";
         let note = eligible ? "未匹配启用的触发规则" : "";
         if (trigger && !skip) {
           const { rule } = trigger;
-          const bucket = s.counters[rule.id] ??= { count: 0, lastAt: null };
-          bucket.count += input.quantity ?? 1;
-          if (bucket.count < rule.threshold) note = `累计 ${bucket.count} / ${rule.threshold}`;
+          const counts = triggerUsesCount(input.type);
+          const bucket = s.counters[rule.id] ??= { lastAt: null };
+          if (counts) bucket.count = (bucket.count ?? 0) + (input.quantity ?? 1);
+          if (counts && bucket.count < rule.threshold) note = `累计 ${bucket.count} / ${rule.threshold}`;
           else if (bucket.lastAt !== null && now - bucket.lastAt < rule.cooldown * 1000) note = "触发间隔未到";
           else {
-            bucket.count = 0;
+            if (counts) bucket.count = 0;
             bucket.lastAt = now;
             status = (!s.autoReplies || requiresReview) ? "manual" : "waiting";
             note = "";
           }
         }
-        if (skip) note = followed ? "本场已计入此观众的关注" : "已跳过重复或命中屏蔽的评论";
+        if (skip) note = "已跳过重复或命中屏蔽的评论";
         s.events.unshift({ ...input, id: makeId(), visit: s.visit, status, note, rule: trigger?.rule,
           source: trigger?.source, menu: trigger?.menu, createdAt: now, updatedAt: now });
         s.events = s.events.slice(0, 60);
@@ -321,8 +319,8 @@
       }
       const speech = {
         gift: `谢谢${event.viewer}送的${event.quantity}个${event.gift}。`,
-        like: "谢谢大家点亮了这么多小心心。",
-        follow: "谢谢刚关注的朋友，欢迎下次再来。",
+        like: `谢谢${event.viewer}，你已经点了${event.totalLikes ?? event.quantity}个赞。`,
+        follow: `谢谢${event.viewer}的关注，欢迎下次再来。`,
         entry: `欢迎${event.viewer}进来坐坐。`,
       };
       return {

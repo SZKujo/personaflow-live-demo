@@ -4,6 +4,7 @@
   const { makeId } = globalThis.PersonaFlowMvp;
   const accountsKey = "personaflow-mvp-accounts-v1";
   const activeKey = "personaflow-mvp-account";
+  const demoAccount = { id: "demo", name: "演示账号", demo: true };
 
   function readAccounts() {
     try { return JSON.parse(localStorage.getItem(accountsKey)) ?? []; }
@@ -13,6 +14,8 @@
   function currentAccount() {
     try {
       const id = sessionStorage.getItem(activeKey);
+      if (!id) return null;
+      if (id === demoAccount.id) return demoAccount;
       return readAccounts().find(account => account.id === id) ?? null;
     } catch { return null; }
   }
@@ -36,6 +39,7 @@
       sessionStorage.setItem(activeKey, existing.id);
       return;
     }
+    if (name === demoAccount.name) throw new Error("请选择其他用户名");
     if (existing) throw new Error("该用户名已注册");
     const salt = makeId();
     const account = { id: makeId(), name, key, salt, verifier: await passwordHash(password, salt) };
@@ -49,5 +53,9 @@
     sessionStorage.removeItem(activeKey);
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { currentAccount, authenticate, signOut });
+  function signInDemo() {
+    sessionStorage.setItem(activeKey, demoAccount.id);
+  }
+
+  Object.assign(globalThis.PersonaFlowMvp, { currentAccount, authenticate, signInDemo, signOut });
 })();

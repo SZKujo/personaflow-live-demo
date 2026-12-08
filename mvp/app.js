@@ -2,9 +2,9 @@
   "use strict";
 
   const {
-    STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signOut,
+    STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
     eventTypes, getDuration, getRole, html: h, importAsset, loadData, makeId, newCue, newInteraction,
-    newRule, newSegment, saveData, segmentLabels, speak, connectStage, voices,
+    newRule, newSegment, roleReferenceId, saveData, segmentLabels, speak, connectStage, triggerUsesCount, voices,
   } = globalThis.PersonaFlowMvp;
   const { StageSurface } = globalThis.PersonaFlowMvp;
   const { Rehearsal, eventLabels } = globalThis.PersonaFlowMvp;
@@ -14,13 +14,17 @@
   const modal = document.querySelector("#modal");
   const toast = document.querySelector("#toast");
   const account = currentAccount();
-  const channelKey = accountKey(STAGE_CHANNEL + "-workbench", account?.id);
-  let channelName = STAGE_CHANNEL + "-" + makeId();
-  try {
-    channelName = sessionStorage.getItem(channelKey) || channelName;
-    sessionStorage.setItem(channelKey, channelName);
-  } catch {}
-  let data = loadData(account?.id);
+  const accountId = account?.demo ? undefined : account?.id;
+  let channelName;
+  if (account) {
+    const channelKey = accountKey(STAGE_CHANNEL + "-workbench", accountId);
+    channelName = STAGE_CHANNEL + "-" + makeId();
+    try {
+      channelName = sessionStorage.getItem(channelKey) || channelName;
+      sessionStorage.setItem(channelKey, channelName);
+    } catch {}
+  }
+  let data = account ? loadData(accountId) : null;
   let route = [];
   let draft;
   let dirty = false;
@@ -38,7 +42,7 @@
   let popup;
   let modalMode = "";
 
-  const runtime = new Rehearsal(
+  const runtime = account ? new Rehearsal(
     () => {
       publishStage();
       if (route[0] === "director") drawDirector();
@@ -47,8 +51,8 @@
     task => {
       if (task.speech) sendStage({ from: "workbench", type: "speak", text: task.speech, voice: runtime.session.role.voice });
     },
-    account?.id
-  );
+    accountId
+  ) : null;
 
   function notice(message) {
     const alert = modal.open && modal.querySelector(".modal-error");
@@ -64,7 +68,7 @@
   }
 
   function commit(next) {
-    saveData(next, account?.id);
+    saveData(next, accountId);
     data = next;
   }
 
@@ -100,6 +104,21 @@
   }
 
   function navigate() {
+    if (!account) {
+      if (route[0] !== "login") {
+        route = ["login"];
+        view.classList.add("signed-out");
+        view.innerHTML = `<section class="panel sign-in-panel" aria-labelledby="sign-in-title">
+          <h1 id="sign-in-title">登录 PersonaFlow</h1>
+          <p class="muted">登录后查看该账号的角色与节目。</p>
+          <div class="buttons">
+            ${btn("登录", "login", { cls: "primary" })}${btn("注册", "register")}
+            ${btn("使用演示账号", "demo-login", { cls: "ghost" })}
+          </div>
+        </section>`;
+      }
+      return;
+    }
     const next = parseRoute();
     if (dirty && !window.confirm("有未保存的修改，离开并放弃修改？")) {
       history.replaceState(null, "", `#${route.map(encodeURIComponent).join("/")}`);
@@ -122,10 +141,9 @@
       const saved = record?.versions.at(-1);
       draft = {
         name: saved?.name ?? "", persona: saved?.persona ?? "", voice: saved?.voice ?? "",
-        referenceId: saved?.referenceId ?? (saved?.primary || saved?.references?.[0] || saved?.appearance || ""),
+        referenceId: roleReferenceId(saved),
         customVoiceId: saved?.customVoiceId ?? "",
-        appearance: saved?.appearance ?? "",
-        recordId: record?.id, needsGeneration: false,
+        recordId: record?.id,
         trialSpeech: "今天过得怎么样？", trialAction: "保持坐姿，抬右手到肩旁，轻摆两下，再放回桌面。",
       };
     }
@@ -209,7 +227,11 @@
       const type = event.target.value;
       document.getElementById("comment").closest(".field").hidden = type !== "comment";
       document.getElementById("test-gift-field").hidden = type !== "gift";
-      document.getElementById("test-quantity-field").hidden = !["gift", "like"].includes(type);
+      document.getElementById("test-quantity-field").hidden = type !== "gift";
+      document.getElementById("test-quantity").disabled = type !== "gift";
+      document.getElementById("test-like-field").hidden = type !== "like";
+      document.getElementById("test-liker").disabled = type !== "like";
+      document.getElementById("test-total-likes").disabled = type !== "like";
     }
   });
 
@@ -231,7 +253,6 @@
       window.speechSynthesis?.cancel();
       if (kind === "image") {
         editing.referenceId = asset.id;
-        editing.needsGeneration = true;
       } else {
         editing.customVoiceId = asset.id;
         editing.voice = asset.id;
@@ -261,17 +282,16 @@
 
   function saveRole() {
     if (draft.recordId && !dirty) return notice("角色已保存");
-    const { name, persona, voice, customVoiceId, referenceId, appearance } = draft;
+    const { name, persona, voice, customVoiceId, referenceId } = draft;
     if (!name.trim()) throw new Error("请输入角色名称");
     if (!persona.trim()) throw new Error("请填写人设");
     if (!voices.some(item => item.id === voice) && !data.assets.some(item => item.id === voice && item.kind === "audio"))
       throw new Error("请选择音色");
-    if (!referenceId) throw new Error("请上传一张设定图");
-    if (draft.needsGeneration || !appearance) throw new Error("请先用当前设定图生成直播形象");
+    if (!data.assets.some(item => item.id === referenceId && item.kind === "image")) throw new Error("请上传一张直播参考图");
     const recordId = draft.recordId || makeId();
     const current = data.roles.find(record => record.id === recordId);
     const version = { id: makeId(), number: (current?.versions.length ?? 0) + 1, name: name.trim(),
-      persona: persona.trim(), voice, customVoiceId, referenceId, appearance };
+      persona: persona.trim(), voice, customVoiceId, referenceId };
     const next = clone(data);
     if (current) next.roles.find(record => record.id === recordId).versions.push(version);
     else next.roles.unshift({ id: recordId, versions: [version] });
@@ -366,15 +386,15 @@
       </form>`, btn(register ? "使用已有账号" : "注册新账号", register ? "login" : "register"), "account");
   }
 
-  function switchAccount() {
+  function switchAccount(destination = "#programs") {
     dirty = false;
     popup?.close();
-    history.replaceState(null, "", "#programs");
+    history.replaceState(null, "", location.pathname + location.search + destination);
     location.reload();
   }
 
   function verifyAccountSwitch() {
-    if (runtime.active) throw new Error("请先结束当前场次，再切换账号");
+    if (runtime?.active) throw new Error("请先结束当前场次，再切换账号");
     return !dirty || window.confirm("有未保存的修改，切换账号并放弃修改？");
   }
 
@@ -391,6 +411,7 @@
     const mode = document.getElementById("rule-mode").value;
     document.getElementById("rule-match-field").hidden = !["gift", "comment"].includes(type);
     document.getElementById("rule-match-label").textContent = type === "gift" ? "指定礼物（留空匹配全部）" : "指定关键词（留空匹配全部）";
+    document.getElementById("rule-threshold-field").hidden = !triggerUsesCount(type);
     for (const option of ["model", "fixed", "clip"]) document.getElementById(`rule-${option}-fields`).hidden = option !== mode;
   }
 
@@ -401,13 +422,16 @@
     const mode = value("mode");
     const threshold = Number(value("threshold"));
     const cooldown = Number(value("cooldown"));
-    if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100000) throw new Error("门槛须为 1～100000 的整数");
+    if (triggerUsesCount(type) && (!Number.isInteger(threshold) || threshold < 1 || threshold > 100000))
+      throw new Error("门槛须为 1～100000 的整数");
     if (!value("cooldown") || !Number.isInteger(cooldown) || cooldown < 0 || cooldown > 3600) throw new Error("间隔须为 0～3600 秒的整数");
     if (mode === "fixed") validateCue(value("speech"), value("action"));
     if (mode === "clip" && !value("asset")) throw new Error("请选择节目视频");
     const saved = { ...rule, type, mode, title: value("title"), enabled: document.getElementById("rule-enabled").checked,
-      match: ["gift", "comment"].includes(type) ? value("match") : "", threshold, cooldown,
+      match: ["gift", "comment"].includes(type) ? value("match") : "", cooldown,
       instruction: value("instruction"), speech: value("speech"), action: value("action"), assetId: value("asset") };
+    if (triggerUsesCount(type)) saved.threshold = threshold;
+    else delete saved.threshold;
     list.splice(index, index < list.length ? 1 : 0, saved);
     dirty = true;
     closeModal();
@@ -481,7 +505,7 @@
       finished: s.clipEnded,
       text: s.task?.speech,
       menuItems: menu?.rules.filter(rule => rule.enabled).slice(0, 4).map(rule => ({
-        label: `${rule.match || eventTypes[rule.type]}${rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
+        label: `${rule.match || eventTypes[rule.type]}${triggerUsesCount(rule.type) && rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
         title: rule.title || data.assets.find(asset => asset.id === rule.assetId)?.name || "才艺互动",
       })),
     };
@@ -492,7 +516,7 @@
     sendStage({ from: "workbench", type: "source", snapshot });
   }
 
-  const sendStage = connectStage(channelName, () => popup, message => {
+  const sendStage = account ? connectStage(channelName, () => popup, message => {
     if (message?.from !== "stage") return;
     if (message.type === "ready") {
       runtime.check("source", true);
@@ -504,7 +528,7 @@
     }
     if (message.type === "ended") runtime.clipFinished(message.visit);
     if (message.type === "error") runtime.mediaError(message.visit);
-  });
+  }) : null;
 
   function openStage() {
     if (popup && !popup.closed) {
@@ -523,8 +547,9 @@
 
   function showAppearance(s) {
     const record = data.roles.find(item => item.versions.some(version => version.id === s.role.id));
-    const previousLooks = new Set(record?.versions.map(version => version.appearance));
-    const history = data.assets.filter(asset => asset.id !== s.role.appearance &&
+    const defaultReference = roleReferenceId(s.role);
+    const previousLooks = new Set(record?.versions.map(roleReferenceId));
+    const history = data.assets.filter(asset => asset.id !== defaultReference &&
       (previousLooks.has(asset.id) || (record && asset.roleAppearance === record.id)));
     const asset = data.assets.find(item => item.id === s.appearanceId);
     const isUploading = appearanceUpload === s;
@@ -534,7 +559,7 @@
         ${asset ? `<img data-asset="${h(asset.id)}" alt="当前场次形象">` : ""}
         <div class="stack"><label class="field-label" for="session-appearance">形象来源</label>
         <select id="session-appearance"${isUploading ? " disabled" : ""}>
-          <option value="${h(s.role.appearance)}">角色默认形象</option>
+          <option value="${h(defaultReference)}">角色默认参考图</option>
           ${history.slice().reverse().map(item => `<option value="${h(item.id)}"${s.appearanceId === item.id ? " selected" : ""}>${h(item.name)}</option>`).join("")}
         </select>
         <div class="buttons">${btn(isUploading ? "正在读取图片…" : "上传本场妆造", "pick-appearance", { cls: "small", disabled: isUploading })}</div>
@@ -640,7 +665,7 @@
     setContent("events", events.map(event => {
       const label = {
         gift: `送出 ${h(event.gift)} × ${h(event.quantity)}`,
-        like: `点赞 × ${h(event.quantity)}`,
+        like: event.totalLikes == null ? `点赞消息 × ${h(event.quantity)}` : `本场已累计点了 ${h(event.totalLikes)} 个赞`,
         follow: "关注直播间", entry: "进入直播间", comment: h(event.text),
       }[event.type];
       const reviewable = ["manual", "waiting"].includes(event.status);
@@ -660,7 +685,7 @@
           ${btn(event.status === "manual" ? "跳过" : "撤销", event.status === "manual" ? "ignore" : "cancel-reply", { id: event.id, cls: "small ghost" })}
         </div>` : ""}
       </article>`;
-    }).join("") || '<p class="empty">暂无互动，使用下方工具模拟评论或礼物。</p>');
+    }).join("") || '<p class="empty">暂无互动，可使用下方工具发送测试消息。</p>');
     document.querySelectorAll('[data-action="filter"]').forEach(button =>
       button.setAttribute("aria-pressed", String(button.dataset.id === filter)));
   }
@@ -778,19 +803,8 @@
     if (action === "remove-image") {
       window.speechSynthesis?.cancel();
       draft.referenceId = "";
-      draft.appearance = "";
-      draft.needsGeneration = false;
       dirty = true;
       render();
-    }
-    if (action === "generate-appearance") {
-      if (!draft.referenceId) return;
-      window.speechSynthesis?.cancel();
-      draft.appearance = draft.referenceId;
-      draft.needsGeneration = false;
-      dirty = true;
-      render();
-      notice("已生成彩排示例形象");
     }
     if (action === "try-voice") {
       if (!draft.voice) throw new Error("请先选择音色");
@@ -976,12 +990,19 @@
       return;
     }
     try {
+      if (!account) {
+        if (["login", "register"].includes(action)) showAccount(action);
+        if (action === "demo-login") {
+          signInDemo();
+          switchAccount();
+        }
+        return;
+      }
       if (action === "role-history") return showHistory(data.roles.find(item => item.id === id));
       if (action === "select-role-version") return showHistory(historyRecord, id);
-      if (["login", "register"].includes(action)) return showAccount(action);
       if (action === "logout" && verifyAccountSwitch()) {
         signOut();
-        switchAccount();
+        switchAccount("");
         return;
       }
       if (route[0] === "role") await roleAction(action);
@@ -1030,18 +1051,24 @@
       input.text = comment.value.trim();
       if (!input.text) return notice("请先填写一条测试评论");
       comment.value = "";
-    } else if (type === "gift" || type === "like") {
+    } else if (type === "gift") {
       input.quantity = Number(document.getElementById("test-quantity").value);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 100000) return notice("数量须为 1～100000 的整数");
-      if (type === "gift") {
-        input.gift = document.getElementById("test-gift-name").value.trim();
-        if (!input.gift) return notice("请填写礼物名称");
-      }
+      input.gift = document.getElementById("test-gift-name").value.trim();
+      if (!input.gift) return notice("请填写礼物名称");
+    } else if (type === "like") {
+      input.viewer = document.getElementById("test-liker").value.trim();
+      input.totalLikes = Number(document.getElementById("test-total-likes").value);
+      if (!input.viewer || !Number.isSafeInteger(input.totalLikes) || input.totalLikes < 1)
+        return notice("请输入通知中的观众昵称和累计赞数");
     }
     runtime.addEvent(input);
   });
 
   window.addEventListener("hashchange", navigate);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && currentAccount()?.id !== account?.id) location.reload();
+  });
   window.addEventListener("beforeunload", event => {
     if (dirty) {
       event.preventDefault();
@@ -1049,13 +1076,17 @@
     }
   });
 
-  setInterval(() => {
-    runtime.tick();
-    if (route[0] === "director") drawProgress();
-  }, 200);
-  document.getElementById("account-access").innerHTML = account
-    ? `<span class="hint">${h(account.name)}</span>${btn("退出账号", "logout", { cls: "small" })}`
-    : `<span class="hint">演示工作区</span><div class="buttons">${btn("登录", "login", { cls: "small" })}${btn("注册", "register", { cls: "small" })}</div>`;
+  if (account) {
+    const accountAccess = document.getElementById("account-access");
+    accountAccess.innerHTML = `<span class="hint">${h(account.name)}</span>${btn("退出账号", "logout", { cls: "small" })}`;
+    accountAccess.hidden = false;
+    document.getElementById("workbench-nav").hidden = false;
+    document.getElementById("workbench-top").hidden = false;
+    setInterval(() => {
+      runtime.tick();
+      if (route[0] === "director") drawProgress();
+    }, 200);
+    sendStage({ from: "workbench", type: "ping" });
+  }
   navigate();
-  sendStage({ from: "workbench", type: "ping" });
 })();

@@ -54,6 +54,9 @@ nav a[aria-current] { background: #2c2b30; color: var(--ink); font-weight: 650; 
 .top { background: #151517; border-bottom: 1px solid var(--line); min-height: 68px; padding: 10px 26px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: 14px; }
 .main { width: min(100%, 1500px); padding: 26px; margin: auto; }
+.main.signed-out { min-height: 70vh; display: grid; place-items: center; }
+.sign-in-panel { width: min(100%, 470px); padding: clamp(20px, 5vw, 36px); }
+.sign-in-panel p { margin: 10px 0 22px; }
 .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 19px; }
 .heading p { color: var(--muted); margin-top: 7px; }
 .buttons, .between { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { clock, eventTypes, getDuration, getRole, html: h, segmentLabels, voices } = globalThis.PersonaFlowMvp;
+  const { clock, eventTypes, getDuration, getRole, html: h, roleReferenceId, segmentLabels, triggerUsesCount, voices } = globalThis.PersonaFlowMvp;
 
   const btn = (label, action, { id = "", cls = "", disabled = false } = {}) => `<button type="button"
     data-action="${action}"${id ? ` data-id="${h(id)}"` : ""}${cls ? ` class="${cls}"` : ""}${disabled ? " disabled" : ""}>${label}</button>`;
@@ -21,7 +21,7 @@
   function roleHistory(record, version, assets) {
     return `<div class="buttons spaced" aria-label="角色版本">${record.versions.slice().reverse().map(item =>
       btn(`版本 ${item.number}${item.id === version.id ? " · 当前查看" : ""}`, "select-role-version", { id: item.id, disabled: item.id === version.id })).join("")}</div>
-      <div class="history-preview"><div class="stage">${image(version.appearance, version.name)}</div>
+      <div class="history-preview"><div class="stage">${image(roleReferenceId(version), version.name)}</div>
       <div class="stack"><h3>${h(version.name)}</h3><span class="hint">音色 · ${h(voiceName(version.voice, assets))}</span>
       <div class="field"><span class="field-label">人设</span><p class="persona-preview">${h(version.persona)}</p></div></div></div>`;
   }
@@ -30,7 +30,7 @@
     let cards = "";
     for (const role of data.roles) {
       const version = role.versions.at(-1);
-      cards += `<article class="tile panel">${image(version.appearance, version.name)}
+      cards += `<article class="tile panel">${image(roleReferenceId(version), version.name)}
         <div class="between"><h2>${h(version.name)}</h2>${pill(`版本 ${version.number}`)}</div>
         <small>${h(voiceName(version.voice, data.assets))}</small>
         <div class="buttons"><a class="button" href="#role/${encodeURIComponent(role.id)}">编辑</a>
@@ -45,21 +45,17 @@
     const referenceRow = reference ? `<div class="asset-row">${image(reference.id, reference.name)}
       <div class="asset-text"><strong>${h(reference.name)}</strong></div>
       ${btn("移除", "remove-image", { cls: "ghost", disabled: role.uploading })}
-    </div>` : '<p class="empty">上传一张清晰的单人设定图，用于生成直播形象。</p>';
+    </div>` : '<p class="empty">上传一张清晰的单人图片。</p>';
     const customVoice = assets.find(item => item.id === role.customVoiceId && item.kind === "audio");
     const voiceOptions = voices.map(voice => `<option value="${voice.id}"${selected(voice.id === role.voice)}>${voice.name} · 系统音色</option>`).join("") +
       (customVoice ? `<option value="${h(customVoice.id)}"${selected(customVoice.id === role.voice)}>${h(customVoice.name)} · 自定义音色</option>` : "");
-    const state = role.appearance && !role.needsGeneration ? pill("示例形象已生成", "good") :
-      pill(role.appearance ? "上一版形象 · 待重新生成" : "待生成", "pending");
     const config = `<div class="panel-body">
       ${field("角色名称", text("role-name", role.name, 'maxlength="30" data-role="name"'), "role-name")}
       <div class="field">
-        <div class="between"><span class="field-label">角色设定图</span>${btn(role.uploading ? "正在读取图片…" : reference ? "更换图片" : "上传图片", "pick-image", { cls: "small", disabled: role.uploading })}</div>
+        <div class="between"><span class="field-label">直播参考图</span>${btn(role.uploading ? "正在读取图片…" : reference ? "更换图片" : "上传图片", "pick-image", { cls: "small", disabled: role.uploading })}</div>
         <input id="image-file" type="file" accept="image/jpeg,image/png" hidden>
         ${referenceRow}
-        <div class="between"><small class="hint">严格 9:16 · JPG / PNG · 最大 10 MB</small>
-          ${btn(role.appearance && !role.needsGeneration ? "重新生成" : "生成直播形象", "generate-appearance", { cls: "small", disabled: !reference || role.uploading })}
-        </div>
+        <small class="hint">用于生成直播画面 · 9:16 · JPG / PNG · 最大 10 MB</small>
       </div>
       <div class="field"><div class="between"><label class="field-label" for="persona">人设</label>${btn("展开编辑", "expand-persona", { cls: "small" })}</div>
         ${area("persona", role.persona, 'rows="6" maxlength="2000" data-role="persona" class="persona-input"')}</div>
@@ -69,18 +65,18 @@
         <small class="hint">16-bit WAV / MP3 / M4A · 小于 10 MB · 最长 60 秒，建议 10～20 秒</small>
         ${customVoice ? '<small class="hint">试听播放原始样本。台词试播使用浏览器发音。</small>' : ""}`, "voice")}
     </div>`;
-    const preview = `<div class="stage-wrap"><div class="stage">${image(role.appearance, role.name || "角色")}
-      ${role.appearance ? "" : '<span class="stage-placeholder">形象待生成</span>'}</div></div>
+    const preview = `<div class="stage-wrap"><div class="stage">${reference ? image(reference.id, role.name || "直播参考图") :
+      '<span class="stage-placeholder">上传参考图后可试播</span>'}</div></div>
       <div class="panel-body">
         <div class="grid-fields">
           ${field("测试台词", area("trial-speech", role.trialSpeech, 'maxlength="200" data-role="trialSpeech"'), "trial-speech")}
           ${field("测试动作", area("trial-action", role.trialAction, 'maxlength="500" data-role="trialAction"'), "trial-action")}
         </div>
-        <div class="between"><small>台词与动作至少填写一项</small>${btn("开始试播", "trial", { disabled: !role.appearance || role.needsGeneration || role.uploading })}</div>
+        <div class="between"><small>台词与动作至少填写一项</small>${btn("开始试播", "trial", { disabled: !reference || role.uploading })}</div>
         <p id="trial-result" class="hint" role="status"></p>
       </div>`;
-    return heading(role.recordId ? "编辑直播角色" : "新建直播角色", "用设定图生成直播形象，再配置人设与声音。") +
-      `<div class="two">${panel("角色配置", config)}${panel("直播形象与试播", preview, state)}</div>`;
+    return heading(role.recordId ? "编辑直播角色" : "新建直播角色") +
+      `<div class="two">${panel("角色配置", config)}${panel("试播预览", preview)}</div>`;
   }
 
   function programsList(data, session) {
@@ -88,7 +84,7 @@
       const role = getRole(data, program.roleVersionId);
       const total = program.segments.reduce((value, segment) => value + (getDuration(segment, data.assets) ?? 0), 0);
       const active = session?.program.id === program.id && session.phase !== "ended";
-      return `<article class="tile panel">${image(role?.appearance, role?.name || "节目")}
+      return `<article class="tile panel">${image(roleReferenceId(role), role?.name || "节目")}
         <div class="between"><h2>${h(program.name)}</h2>${pill(active ? "场次进行中" : "可彩排", active ? "good" : "")}</div>
         <small>${h(role?.name || "角色未配置")} · ${program.segments.length} 段 · 预计 ${clock(total)}</small>
         <div class="buttons">
@@ -191,7 +187,7 @@
   function ruleList(rules, assets) {
     return rules.map((rule, index) => `<article class="rule-row">
       <div class="between"><strong>${eventTypes[rule.type]}${rule.match ? ` · ${h(rule.match)}` : ""}</strong>${pill(rule.enabled ? "已启用" : "已停用", rule.enabled ? "good" : "")}</div>
-      <p class="hint">门槛 ${h(rule.threshold)} · 间隔 ${h(rule.cooldown)} 秒 · ${{ model: "模型自主回应", fixed: "指定台词／动作", clip: "播放预制节目" }[rule.mode]}</p>
+      <p class="hint">${triggerUsesCount(rule.type) ? `门槛 ${h(rule.threshold)} · ` : ""}间隔 ${h(rule.cooldown)} 秒 · ${{ model: "模型自主回应", fixed: "指定台词／动作", clip: "播放预制节目" }[rule.mode]}</p>
       <p class="rule-summary">${h(rule.mode === "model" ? rule.instruction : rule.mode === "fixed" ? [rule.speech, rule.action].filter(Boolean).join(" · ") :
         assets.find(asset => asset.id === rule.assetId)?.name)}</p>
       <div class="buttons">${btn("编辑", "edit-rule", { id: rule.id, cls: "small" })}${btn("上移", "rule-up", { id: rule.id, cls: "small", disabled: index === 0 })}${btn("移除", "remove-rule", { id: rule.id, cls: "small ghost" })}</div>
@@ -201,7 +197,7 @@
   function interactionEditor(program, menuId, assets) {
     const menu = program.menus.find(item => item.id === menuId);
     const global = `<div class="panel-body">
-      <p class="hint spaced">规则在节目所有实时演绎段落生效。按列表顺序匹配，数量按本场累计。</p>
+      <p class="hint spaced">按列表顺序匹配。收到抖音点赞累计通知或关注事件后，可按对应规则回应。</p>
       <div class="grid-fields">
         ${field("全局回应风格", area("global-style", program.interaction.style, 'rows="2" maxlength="500" data-interaction="style"'), "global-style")}
         ${field("跳过的评论关键词", text("global-skip", program.interaction.skip, 'maxlength="200" data-interaction="skip" placeholder="例如：广告、刷屏"'), "global-skip")}
@@ -209,7 +205,7 @@
       ${ruleList(program.interaction.rules, assets)}
     </div>`;
     const menus = `<div class="panel-body">
-      <p class="hint spaced">在实时演绎段落挂载节目单后，匹配到的礼物或点赞走节目单，达到门槛且间隔已过才触发。</p>
+      <p class="hint spaced">挂载后，匹配的礼物和点赞累计通知优先走节目单。礼物可配置数量门槛。</p>
       ${field("选择节目单", `<select id="menu-selector">${program.menus.length ? program.menus.map(item =>
         `<option value="${h(item.id)}"${selected(item.id === menuId)}>${h(item.name || "未命名节目单")}</option>`).join("") : '<option value="">暂无节目单</option>'}</select>`, "menu-selector")}
       ${menu ? `${field("节目单名称", text("menu-name", menu.name, 'maxlength="40" data-menu="name"'), "menu-name")}
@@ -232,7 +228,7 @@
       ${scope === "menu" ? field("节目项名称", text("rule-title", rule.title, 'maxlength="14" placeholder="如比心、挥手、短片"'), "rule-title") : ""}
       <div id="rule-match-field">${field('<span id="rule-match-label">礼物名称或关键词</span>', text("rule-match", rule.match, 'maxlength="60"'), "rule-match")}</div>
       <div class="grid-fields">
-        ${field("触发门槛", text("rule-threshold", rule.threshold, 'type="number" min="1" max="100000" step="1"'), "rule-threshold")}
+        <div id="rule-threshold-field">${field("触发门槛", text("rule-threshold", rule.threshold ?? 1, 'type="number" min="1" max="100000" step="1"'), "rule-threshold")}</div>
         ${field("触发间隔（秒）", text("rule-cooldown", rule.cooldown, 'type="number" min="0" max="3600" step="1"'), "rule-cooldown")}
       </div>
       <div id="rule-model-fields">${field("回应提示", area("rule-instruction", rule.instruction, 'rows="3" maxlength="500"'), "rule-instruction")}</div>
@@ -256,7 +252,11 @@
           ${field("模拟互动", `<select id="test-type">${["comment", "gift", "like", "follow", "entry"].map(type => `<option value="${type}">${eventTypes[type]}</option>`).join("")}</select>`, "test-type")}
           ${field("测试评论", text("comment", "", 'maxlength="200" placeholder="例如：今天加班有点累"'), "comment")}
           <div id="test-gift-field" hidden>${field("礼物名称", text("test-gift-name", "小星星", 'maxlength="60"'), "test-gift-name")}</div>
-          <div id="test-quantity-field" hidden>${field("数量", text("test-quantity", 1, 'type="number" min="1" max="100000"'), "test-quantity")}</div>
+          <div id="test-quantity-field" hidden>${field("数量", text("test-quantity", 1, 'type="number" min="1" max="100000" disabled'), "test-quantity")}</div>
+          <div id="test-like-field" hidden>
+            ${field("观众昵称", text("test-liker", "迟点睡", 'maxlength="40" disabled'), "test-liker")}
+            ${field("通知中的累计赞数", text("test-total-likes", 500, 'type="number" min="1" step="1" disabled'), "test-total-likes")}
+          </div>
           <div class="buttons"><button type="submit" class="small">发送测试互动</button></div>
         </form>`, '<span id="response-control"></span>')}
       </div>`;

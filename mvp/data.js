@@ -23,10 +23,12 @@
   ];
 
   const segmentLabels = { live: "剧本演绎", transition: "预制转场", video: "预制节目" };
-  const eventTypes = { gift: "礼物", like: "点赞", follow: "累计关注", entry: "进场", comment: "评论／弹幕" };
+  const eventTypes = { gift: "礼物", like: "点赞累计通知", follow: "关注", entry: "进场", comment: "评论／弹幕" };
+  const triggerUsesCount = type => type !== "like" && type !== "follow";
 
   function newRule(type = "gift", mode = "model") {
-    return { id: makeId(), type, mode, enabled: true, match: "", threshold: 1, cooldown: 10, instruction: "", speech: "", action: "", assetId: "" };
+    return { id: makeId(), type, mode, enabled: true, match: "", ...(triggerUsesCount(type) ? { threshold: 1 } : {}),
+      cooldown: 10, instruction: "", speech: "", action: "", assetId: "" };
   }
 
   function newInteraction() {
@@ -35,8 +37,8 @@
       rules: [
         { ...newRule("comment"), instruction: "接住观众的感受，提出一个具体的小问题。" },
         { ...newRule("gift"), instruction: "自然致谢后继续原话题。" },
-        { ...newRule("like", "fixed"), threshold: 20, action: "微笑着向镜头比心。" },
-        { ...newRule("follow", "fixed"), threshold: 3, speech: "谢谢刚刚关注的朋友，欢迎常来坐坐。" },
+        { ...newRule("like"), instruction: "向收到累计点赞通知的观众致谢。" },
+        { ...newRule("follow"), instruction: "自然感谢这位新关注的观众。" },
         { ...newRule("entry"), instruction: "自然欢迎新来的观众。" },
       ],
     };
@@ -77,12 +79,12 @@
       { id: "jiaxin", versions: [{
         id: "jiaxin-v1", number: 1, name: "嘉欣", voice: "warm",
         persona: "陪伴型夜聊主播。说话像朋友聊天，先听懂对方的话，再接一个具体的小问题。",
-        referenceId: "jiaxin-front", appearance: "jiaxin-front",
+        referenceId: "jiaxin-front",
       }] },
       { id: "ache", versions: [{
         id: "ache-v1", number: 1, name: "阿澈", voice: "calm",
         persona: "爱弹吉他的深夜电台主持人，语气平和，愿意听别人讲生活里的小事。",
-        referenceId: "ache-front", appearance: "ache-front",
+        referenceId: "ache-front",
       }] },
     ];
     const opening = {
@@ -101,7 +103,7 @@
         interaction: newInteraction(),
         menus: [{ id: "night-menu", name: "深夜聊聊 · 互动节目单", onStage: true, rules: [
           { ...newRule("gift", "fixed"), title: "比心", match: "小星星", speech: "谢谢你送的小星星，送你一个比心。", action: "双手在胸前比心，停留一秒。" },
-          { ...newRule("like", "fixed"), title: "挥手", threshold: 10, action: "抬右手向镜头轻挥两下。" },
+          { ...newRule("like", "fixed"), title: "挥手", action: "抬右手向镜头轻挥两下。" },
         ] }],
         segments: [
           opening,
@@ -132,6 +134,10 @@
 
   function getRole(data, versionId) {
     return data.roles.flatMap(record => record.versions).find(version => version.id === versionId);
+  }
+
+  function roleReferenceId(role) {
+    return role?.referenceId ?? (role?.primary || role?.references?.[0] || role?.appearance || "");
   }
 
   function getDuration(segment, assets) {
@@ -281,7 +287,7 @@
   }
 
   globalThis.PersonaFlowMvp = {
-    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, newRule, newInteraction,
-    newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, getDuration, assetUrl, importAsset, speak, connectStage,
+    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, newRule, newInteraction,
+    newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, roleReferenceId, getDuration, assetUrl, importAsset, speak, connectStage,
   };
 })();
