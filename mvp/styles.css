@@ -106,13 +106,8 @@ input[type=checkbox] { accent-color: var(--accent); }
   margin: 0 auto; aspect-ratio: 9 / 16; border-radius: 6px; overflow: hidden; background: #09090a;
 }
 .stage img, .stage video { position: absolute; height: 100%; width: 100%; top: 0; left: 0; object-fit: cover; }
-.gift-menu-overlay { position: absolute; top: 16%; left: 4%; max-width: 88%; max-height: 58%; overflow: hidden; background: #101014dd; border-radius: 6px; padding: 5px 7px; color: #fff; font-size: clamp(10px, 2vw, 14px); pointer-events: none; }
-.gift-menu-track { display: grid; gap: 4px 10px; }
-.gift-menu-track.two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.gift-menu-track p { margin: 0; overflow-wrap: anywhere; }
 .stage-placeholder, .media-placeholder { color: var(--muted); font-size: 14px; }
 .stage-wrap { padding: 14px; background: #121214; }
-.subtitle { position: absolute; inset: auto 7px 11px; padding: 6px; text-align: center; border-radius: 5px; background: #101011ca; font-size: 13px; line-height: 1.4; }
 .segment-list { display: grid; }
 button.segment-row { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; text-align: left; display: grid; align-items: center; grid-template-columns: 58px minmax(0,1fr) auto auto; gap: 8px; padding: 11px 13px; white-space: normal; }
 button.segment-row.selected { background: #2e2930; box-shadow: inset 3px 0 var(--accent); }

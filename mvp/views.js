@@ -220,6 +220,7 @@
   function ruleList(rules, assets) {
     return rules.map((rule, index) => `<article class="rule-row">
       <div class="between"><strong>${eventTypes[rule.type]}${rule.match ? ` · ${h(rule.match)}` : ""}</strong>${pill(rule.enabled ? "已启用" : "已停用", rule.enabled ? "good" : "")}</div>
+      ${rule.title ? `<small class="hint">${h(rule.title)}</small>` : ""}
       <p class="hint">${triggerUsesCount(rule.type) ? `礼物累计 ${h(rule.threshold)} 个 · ` : ""}间隔 ${h(rule.cooldown)} 秒 · ${rule.mode === "model" ? "模型自主回应" :
         rule.assetId ? (rule.mode === "fixed" && (rule.speech || rule.action) ? "指定台词／动作 + 预制视频" : "播放预制视频") : "指定台词／动作"}</p>
       ${rule.type === "gift" && rule.minGiftDiamonds != null ? `<small class="hint">单个礼物 ≥ ${h(rule.minGiftDiamonds)} 钻石</small>` : ""}
@@ -242,7 +243,7 @@
       ${ruleList(program.interaction.rules, assets)}
     </div>`;
     const menus = `<div class="panel-body">
-      <p class="hint spaced">节目单随挂载段落上屏。匹配的礼物、点赞累计通知和评论／弹幕优先走节目单。</p>
+      <p class="hint spaced">匹配的互动优先触发节目单。需要在直播画面展示节目单时，请在直播伴侣制作和调整。</p>
       ${field("选择节目单", `<select id="menu-selector">${program.menus.length ? program.menus.map(item =>
         `<option value="${h(item.id)}"${selected(item.id === menuId)}>${h(item.name || "未命名节目单")}</option>`).join("") : '<option value="">暂无节目单</option>'}</select>`, "menu-selector")}
       ${menu ? `${field("节目单名称", text("menu-name", menu.name, 'maxlength="40" data-menu="name"'), "menu-name")}

@@ -3,7 +3,7 @@
 
   const {
     STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
-    eventTypes, getDuration, getRole, html: h, importAsset, keywordTerms, loadData, makeId, newCue, newInteraction,
+    getDuration, getRole, html: h, importAsset, keywordTerms, loadData, makeId, newCue, newInteraction,
     newRule, newSegment, getRoleRecord, roleReferenceId, roleVideos, programVideoIds,
     saveData, segmentLabels, speak, connectStage, triggerUsesCount, voices,
   } = globalThis.PersonaFlowMvp;
@@ -641,22 +641,14 @@
     if (!s || s.phase === "ended") return {};
     const segment = runtime.segment;
     const playingVideo = ["running", "awaiting_stop"].includes(s.phase) && segment?.type !== "live";
-    const menu = s.phase === "running" && !playingVideo ? runtime.menu : null;
-    const menuItems = menu?.rules.filter(rule => rule.enabled).map(rule => ({
-      label: rule.type === "comment" ? `评论含「${rule.match}」` :
-        `${rule.match || eventTypes[rule.type]}${triggerUsesCount(rule.type) && rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
-      title: rule.title || data.assets.find(asset => asset.id === rule.assetId)?.name || "才艺互动",
-    }));
     if (s.task?.assetId) return { type: "video", asset: data.assets.find(asset => asset.id === s.task.assetId),
-      visit: s.task.id, elapsed: (Date.now() - s.task.startedAt) / 1000, menuItems };
+      visit: s.task.id, elapsed: (Date.now() - s.task.startedAt) / 1000 };
     return {
       type: playingVideo ? segment.type : "live",
       asset: data.assets.find(asset => asset.id === (playingVideo ? segment.assetId : s.appearanceId)),
       visit: s.visit,
       elapsed: runtime.elapsed,
       finished: s.clipEnded,
-      text: s.task?.speech,
-      menuItems,
     };
   }
 
