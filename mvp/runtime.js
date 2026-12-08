@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { SESSION_KEY, clone, getDuration, makeId } = globalThis.PersonaFlowMvp;
+  const { SESSION_KEY, accountKey, clone, getDuration, makeId, normalizeProgram } = globalThis.PersonaFlowMvp;
 
   const eventLabels = {
     waiting: "待回应", manual: "待人工", playing: "模拟执行中", completed: "模拟已回应",
@@ -14,21 +14,36 @@
     return rule.split(/[、，,\n]/).some(term => term.trim() && text?.includes(term.trim()));
   }
 
-  function restore() {
+  function topicOpening(topic) {
+    if (/下班|放松|疲惫|工作|通勤/.test(topic)) return "你下班后通常会做什么，让自己从工作里慢慢抽离出来？";
+    if (/睡觉|失眠|夜晚|熬夜/.test(topic)) return "晚上睡不着的时候，你会找点什么事做？";
+    if (/音乐|歌曲|歌单/.test(topic)) return "最近有没有哪首歌，你听完还想再放一遍？";
+    return "说到这个话题，你最近有没有遇到一件印象特别深的小事？";
+  }
+
+  function restore(key) {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY));
+      const saved = JSON.parse(sessionStorage.getItem(key));
       if (saved?.program?.segments && saved?.role) return saved;
     } catch {}
     return null;
   }
 
   class Rehearsal {
-    constructor(onChange, onCue) {
-      this.session = restore();
+    constructor(onChange, onCue, accountId) {
+      this.storageKey = accountKey(SESSION_KEY, accountId);
+      this.session = restore(this.storageKey);
       this.onChange = onChange;
       this.onCue = onCue;
       if (this.session) {
-        const { checks, mode, phase } = this.session;
+        const s = this.session;
+        const { checks, mode, phase } = s;
+        s.program = normalizeProgram(s.program);
+        s.counters ??= {};
+        s.followed ??= [];
+        s.appearanceId ??= s.role.appearance;
+        s.baseInteraction ??= clone(s.program.interaction);
+        s.interactionSource ??= "program";
         checks.live ??= mode === "formal" && ["running", "awaiting_stop"].includes(phase);
         if (phase === "ready") {
           checks.source = false;
@@ -48,16 +63,22 @@
 
     prepare(program, role, assets, mode) {
       if (this.active) return false;
+      const snapshot = clone(normalizeProgram(program));
+      for (const menu of snapshot.menus) {
+        for (const rule of menu.rules) rule.mediaSeconds = assets.find(asset => asset.id === rule.assetId)?.duration;
+      }
       this.session = {
         id: makeId(), mode, program: {
-          ...clone(program),
-          segments: program.segments.map(segment => ({ ...clone(segment), seconds: getDuration(segment, assets) })),
+          ...snapshot,
+          segments: snapshot.segments.map(segment => ({ ...segment, seconds: getDuration(segment, assets) })),
         },
         role: clone(role), phase: "ready", checks: {
           assets: true, source: false, audio: false, live: false, interaction: false, audience: false,
         },
         index: 0, visit: makeId(), startedAt: 0, cursor: 0, task: null, clipEnded: false,
-        automatic: true, autoReplies: true, events: [], attention: "",
+        automatic: true, autoReplies: true, events: [], attention: "", topic: "",
+        appearanceId: role.appearance, counters: {}, followed: [],
+        baseInteraction: clone(snapshot.interaction), interactionSource: "program",
       };
       this.commit();
       return true;
@@ -85,8 +106,29 @@
     }
 
     get needsInteraction() {
-      return this.session?.program.segments.some(segment => segment.type === "live" &&
-        (segment.policy.comments || segment.policy.gifts));
+      const program = this.session?.program;
+      return program?.segments.some(segment => segment.type === "live" && (
+        program.interaction.rules.some(rule => rule.enabled) ||
+        program.menus.find(menu => menu.id === segment.menuId)?.rules.some(rule => rule.enabled)
+      ));
+    }
+
+    setAppearance(id) {
+      const s = this.session;
+      if (s?.phase !== "ready" || !id || id === s.appearanceId) return;
+      s.appearanceId = id;
+      s.checks.audio = false;
+      s.checks.audience = false;
+      this.commit();
+    }
+
+    setInteraction(id, interaction) {
+      const s = this.session;
+      if (s?.phase !== "ready" || id === s.interactionSource) return;
+      s.interactionSource = id;
+      s.program.interaction = clone(interaction);
+      s.checks.interaction = false;
+      this.commit();
     }
 
     get canStart() {
@@ -118,6 +160,7 @@
       s.startedAt = Date.now();
       s.cursor = 0;
       s.task = null;
+      s.topic = "";
       s.interactionCutoff = false;
       s.clipEnded = false;
       s.attention = "";
@@ -148,33 +191,63 @@
       this.commit();
     }
 
-    canRespond(type) {
+    get menu() {
+      return this.session?.program.menus.find(menu => menu.id === this.segment?.menuId);
+    }
+
+    canRespond() {
       const s = this.session;
-      return s?.phase === "running" && this.segment.type === "live" &&
-        !(s.automatic && this.atLimit) && this.segment.policy[type === "gift" ? "gifts" : "comments"];
+      return s?.phase === "running" && this.segment.type === "live" && !(s.automatic && this.atLimit);
+    }
+
+    matchTrigger(input) {
+      const matches = rule => rule.enabled && rule.type === input.type && (
+        !rule.match || (rule.type === "gift" ? rule.match === input.gift : matchesRule(input.text, rule.match))
+      );
+      const menuRule = this.menu?.rules.find(matches);
+      const rule = menuRule || this.session.program.interaction.rules.find(matches);
+      return rule ? { rule, source: menuRule ? this.menu.name : "全局互动", menu: Boolean(menuRule) } : null;
     }
 
     addEvent(input) {
       const s = this.session;
       if (!s || !["ready", "running", "awaiting_stop"].includes(s.phase)) return;
       const now = Date.now();
-      const eligible = this.canRespond(input.type);
+      const eligible = this.canRespond();
       const gift = input.type === "gift";
-      const existing = eligible && gift && s.events.find(event => event.status === "waiting" &&
-        event.type === "gift" && event.viewer === input.viewer && event.gift === input.gift &&
+      const trigger = eligible ? this.matchTrigger(input) : null;
+      const existing = gift && trigger && s.events.find(event => event.status === "waiting" &&
+        event.rule?.id === trigger.rule.id && event.viewer === input.viewer && event.gift === input.gift &&
         now - event.updatedAt <= giftWindow && event.visit === s.visit);
       if (existing) {
         existing.quantity += input.quantity;
         existing.updatedAt = now;
       } else {
-        const repeat = !gift && s.events.some(event => event.visit === s.visit && event.viewer === input.viewer &&
+        const repeat = input.type === "comment" && s.events.some(event => event.visit === s.visit && event.viewer === input.viewer &&
           event.text === input.text && now - event.createdAt < giftWindow);
-        const skip = eligible && (repeat || matchesRule(input.text, this.segment.policy.skip) ||
+        const followed = input.type === "follow" && s.followed.includes(input.viewer);
+        if (input.type === "follow" && eligible && !followed) s.followed.push(input.viewer);
+        const skip = eligible && (followed || repeat || matchesRule(input.text, s.program.interaction.skip) ||
           ["刷屏", "身份证", "手机号", "联系方式"].some(word => input.text?.includes(word)));
         const requiresReview = input.text?.startsWith("待确认");
-        const status = !eligible ? "display" : skip ? "skipped" :
-          (!s.autoReplies || requiresReview) ? "manual" : "waiting";
-        s.events.unshift({ ...input, id: makeId(), visit: s.visit, status, createdAt: now, updatedAt: now });
+        let status = skip ? "skipped" : "display";
+        let note = eligible ? "未匹配启用的触发规则" : "";
+        if (trigger && !skip) {
+          const { rule } = trigger;
+          const bucket = s.counters[rule.id] ??= { count: 0, lastAt: null };
+          bucket.count += input.quantity ?? 1;
+          if (bucket.count < rule.threshold) note = `累计 ${bucket.count} / ${rule.threshold}`;
+          else if (bucket.lastAt !== null && now - bucket.lastAt < rule.cooldown * 1000) note = "触发间隔未到";
+          else {
+            bucket.count = 0;
+            bucket.lastAt = now;
+            status = (!s.autoReplies || requiresReview) ? "manual" : "waiting";
+            note = "";
+          }
+        }
+        if (skip) note = followed ? "本场已计入此观众的关注" : "已跳过重复或命中屏蔽的评论";
+        s.events.unshift({ ...input, id: makeId(), visit: s.visit, status, note, rule: trigger?.rule,
+          source: trigger?.source, menu: trigger?.menu, createdAt: now, updatedAt: now });
         s.events = s.events.slice(0, 60);
       }
       this.commit();
@@ -184,7 +257,7 @@
       const event = this.session?.events.find(item => item.id === id);
       if (!event || !["manual", "waiting"].includes(event.status)) return;
       if (operation === "respond") {
-        if (!this.canRespond(event.type) || event.visit !== this.session.visit || Date.now() - event.createdAt > eventLife) return;
+        if (!this.canRespond() || event.visit !== this.session.visit || Date.now() - event.createdAt > eventLife) return;
         event.status = "waiting";
         event.manual = true;
       } else {
@@ -196,15 +269,33 @@
 
     clipFinished(visit) {
       const s = this.session;
-      if (s?.phase !== "running" || s.visit !== visit || this.segment?.type === "live" || s.clipEnded) return;
+      if (s?.phase !== "running") return;
+      if (s.task?.assetId && s.task.id === visit) {
+        s.task.endsAt = Date.now();
+        this.tick();
+        return;
+      }
+      if (s.visit !== visit || this.segment?.type === "live" || s.clipEnded) return;
       s.clipEnded = true;
       this.commit();
       this.tick();
     }
 
     mediaError(visit) {
-      if (this.session?.phase !== "running" || this.session.visit !== visit || this.session.attention) return;
-      this.session.attention = "当前素材无法播放，可重试本段或手动切换。";
+      const s = this.session;
+      if (s?.phase !== "running") return;
+      if (s.task?.assetId && s.task.id === visit) {
+        const event = s.events.find(item => item.id === s.task.eventId);
+        if (event) {
+          event.status = "skipped";
+          event.note = "节目视频无法播放，已回到实时画面";
+        }
+        s.task = null;
+        this.commit();
+        return;
+      }
+      if (s.visit !== visit || s.attention) return;
+      s.attention = "当前素材无法播放，可重试本段或手动切换。";
       this.commit();
     }
 
@@ -213,27 +304,45 @@
     }
 
     createReply(event) {
-      const style = this.segment.policy.style.trim();
+      const rule = event.rule ?? {};
+      if (rule.mode === "clip") return { assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
+      if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action };
+      const { topic } = this.session;
+      const mode = rule.replyMode;
+      const guidance = [this.session.program.interaction.style, rule.instruction].filter(Boolean).join(" ");
       if (event.type === "comment") {
         return {
-          speech: event.text.includes("累") ? `辛苦了，${event.viewer}。先歇一会儿，今天有什么想慢慢聊的？` :
+          speech: topic ? `${event.viewer}，我听到了。${topicOpening(topic)}` :
+            event.text.includes("累") ? `辛苦了，${event.viewer}。先歇一会儿，今天有什么想慢慢聊的？` :
             `${event.viewer}，我看到你的留言了。你愿意再跟我多说一点吗？`,
-          action: style ? `轻轻点头，认真地看向镜头。${style}` : "轻轻点头，看向镜头。",
+          action: "轻轻点头，认真地看向镜头。",
+          guidance,
         };
       }
-      const mode = this.segment.policy.giftMode;
+      const speech = {
+        gift: `谢谢${event.viewer}送的${event.quantity}个${event.gift}。`,
+        like: "谢谢大家点亮了这么多小心心。",
+        follow: "谢谢刚关注的朋友，欢迎下次再来。",
+        entry: `欢迎${event.viewer}进来坐坐。`,
+      };
       return {
-        speech: mode !== "action" ? `谢谢${event.viewer}送的${event.quantity}个${event.gift}。` : "",
-        action: mode !== "speech" ? `微笑着朝镜头轻挥手。${style}` : "",
+        speech: mode === "action" ? "" : speech[event.type],
+        action: mode === "speech" ? "" : "微笑着朝镜头轻挥手。",
+        guidance,
       };
     }
 
     beginTask(kind, cue, event) {
       const s = this.session;
       const now = Date.now();
+      if (kind === "script" && cue.type === "topic") {
+        s.topic = cue.topic;
+        cue = { speech: topicOpening(cue.topic), action: "放松坐姿，稍稍前倾。" };
+      }
       s.task = {
-        kind, speech: cue.speech, action: cue.action, eventId: event?.id,
-        endsAt: now + Math.max(1800, (cue.speech?.length ?? 0) * 190 + 750, cue.action ? 2600 : 0),
+        id: makeId(), kind, speech: cue.speech, action: cue.action, eventId: event?.id, startedAt: now,
+        assetId: cue.assetId, endsAt: now + (cue.assetId ? (cue.mediaSeconds ?? 1) * 1000 + 2500 :
+          Math.max(1800, (cue.speech?.length ?? 0) * 190 + 750, cue.action ? 2600 : 0)),
       };
       if (event) {
         event.status = "playing";
@@ -285,8 +394,8 @@
 
       const manual = eligible.find(event => event.manual);
       const nextCue = segment.cues[s.cursor];
-      const preferred = eligible.find(event => matchesRule(event.text, segment.policy.preferred));
-      const automatic = prior === "script" || !nextCue ? preferred ?? eligible.at(-1) : undefined;
+      const automatic = prior === "script" || !nextCue
+        ? eligible.findLast(event => event.menu) ?? eligible.at(-1) : undefined;
       const reply = !due && (manual ?? automatic);
       if (reply) this.beginTask("reply", this.createReply(reply), reply);
       else if (nextCue) this.beginTask("script", nextCue);
@@ -305,7 +414,7 @@
     }
 
     commit() {
-      try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.session)); } catch {}
+      try { sessionStorage.setItem(this.storageKey, JSON.stringify(this.session)); } catch {}
       this.onChange?.();
     }
   }

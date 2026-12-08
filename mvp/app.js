@@ -2,28 +2,36 @@
   "use strict";
 
   const {
-    STAGE_CHANNEL, assetUrl, clone, clock, getDuration, getRole, giftModeLabels, html: h,
-    importAsset, loadData, makeId, newCue, newSegment, saveData, segmentLabels, speak, connectStage,
+    STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signOut,
+    eventTypes, getDuration, getRole, html: h, importAsset, loadData, makeId, newCue, newInteraction,
+    newRule, newSegment, saveData, segmentLabels, speak, connectStage, voices,
   } = globalThis.PersonaFlowMvp;
   const { StageSurface } = globalThis.PersonaFlowMvp;
   const { Rehearsal, eventLabels } = globalThis.PersonaFlowMvp;
-  const { btn, directorView, heading, pill, programEditor, programsList, refreshTimeline, roleEditor, rolesList } = globalThis.PersonaFlowMvp;
+  const { btn, directorView, pill, programEditor, programsList, refreshTimeline, roleEditor, roleHistory, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
 
   const view = document.querySelector("#view");
   const modal = document.querySelector("#modal");
   const toast = document.querySelector("#toast");
-  const channelKey = STAGE_CHANNEL + "-workbench";
+  const account = currentAccount();
+  const channelKey = accountKey(STAGE_CHANNEL + "-workbench", account?.id);
   let channelName = STAGE_CHANNEL + "-" + makeId();
   try {
     channelName = sessionStorage.getItem(channelKey) || channelName;
     sessionStorage.setItem(channelKey, channelName);
   } catch {}
-  let data = loadData();
+  let data = loadData(account?.id);
   let route = [];
   let draft;
   let dirty = false;
   let segmentIndex = 0;
   let selectedTarget = 0;
+  let programTab = "timeline";
+  let selectedMenuId = "";
+  let editingRule;
+  let historyRecord;
+  let appearanceUpload;
+  let testViewer = 0;
   let filter = "all";
   let toastTimer;
   let surface;
@@ -38,10 +46,17 @@
     },
     task => {
       if (task.speech) sendStage({ from: "workbench", type: "speak", text: task.speech, voice: runtime.session.role.voice });
-    }
+    },
+    account?.id
   );
 
   function notice(message) {
+    const alert = modal.open && modal.querySelector(".modal-error");
+    if (alert) {
+      alert.textContent = message;
+      alert.hidden = false;
+      return;
+    }
     toast.textContent = message;
     toast.hidden = false;
     clearTimeout(toastTimer);
@@ -49,7 +64,7 @@
   }
 
   function commit(next) {
-    saveData(next);
+    saveData(next, account?.id);
     data = next;
   }
 
@@ -97,6 +112,7 @@
     surface = null;
     draft = undefined;
     segmentIndex = 0;
+    programTab = "timeline";
     selectedTarget = runtime.session?.index ?? 0;
     filter = "all";
     const [page, id] = route;
@@ -107,6 +123,7 @@
       draft = {
         name: saved?.name ?? "", persona: saved?.persona ?? "", voice: saved?.voice ?? "",
         referenceId: saved?.referenceId ?? (saved?.primary || saved?.references?.[0] || saved?.appearance || ""),
+        customVoiceId: saved?.customVoiceId ?? "",
         appearance: saved?.appearance ?? "",
         recordId: record?.id, needsGeneration: false,
         trialSpeech: "今天过得怎么样？", trialAction: "保持坐姿，抬右手到肩旁，轻摆两下，再放回桌面。",
@@ -115,7 +132,8 @@
     if (page === "program") {
       const program = data.programs.find(item => item.id === id);
       if (!program && id !== "new") return go("#programs");
-      draft = program ? clone(program) : { name: "", version: 0, roleVersionId: "", segments: [] };
+      draft = program ? clone(program) : { name: "", version: 0, roleVersionId: "", segments: [], interaction: newInteraction(), menus: [] };
+      selectedMenuId = draft.menus[0]?.id ?? "";
     }
     if (page === "director" && !data.programs.some(item => item.id === id)) return go("#programs");
     render();
@@ -136,7 +154,7 @@
       case "program":
         title(draft.name || "新建节目", "programs",
           `${btn("保存节目", "save-program")}${btn("进入彩排", "rehearse-program", { cls: "primary" })}`);
-        view.innerHTML = programEditor(draft, segmentIndex, data);
+        view.innerHTML = programEditor(draft, segmentIndex, data, programTab, selectedMenuId);
         break;
       case "director": {
         const program = data.programs.find(item => item.id === id);
@@ -163,10 +181,15 @@
     } else if (el.dataset.program) {
       draft[el.dataset.program] = el.value;
       dirty = true;
-    } else if (el.dataset.segment || el.dataset.policy || el.dataset.cue !== undefined) {
+    } else if (el.dataset.interaction) {
+      draft.interaction[el.dataset.interaction] = el.value;
+      dirty = true;
+    } else if (el.dataset.menu) {
+      draft.menus.find(menu => menu.id === selectedMenuId)[el.dataset.menu] = el.type === "checkbox" ? el.checked : el.value;
+      dirty = true;
+    } else if (el.dataset.segment || el.dataset.cue !== undefined) {
       const segment = draft.segments[segmentIndex];
       if (el.dataset.segment) segment[el.dataset.segment] = el.value;
-      if (el.dataset.policy) segment.policy[el.dataset.policy] = el.checked;
       if (el.dataset.cue !== undefined) segment.cues[Number(el.dataset.cue)][el.dataset.part] = el.value;
       dirty = true;
       if (!el.dataset.part) refreshTimeline(document.querySelector("#timeline"), draft, segmentIndex, data.assets);
@@ -174,8 +197,20 @@
   }
   view.addEventListener("input", readInput);
   view.addEventListener("change", event => {
-    if (event.target.id === "image-file" && event.target.files[0]) setRoleImage(event.target.files[0]);
+    if (event.target.id === "image-file" && event.target.files[0]) setRoleAsset(event.target.files[0], "image");
+    if (event.target.id === "voice-file" && event.target.files[0]) setRoleAsset(event.target.files[0], "audio");
     if (event.target.id === "video-file" && event.target.files[0]) addVideo(event.target.files[0]);
+    if (event.target.dataset.part === "type") render();
+    if (event.target.id === "menu-selector") {
+      selectedMenuId = event.target.value;
+      render();
+    }
+    if (event.target.id === "test-type") {
+      const type = event.target.value;
+      document.getElementById("comment").closest(".field").hidden = type !== "comment";
+      document.getElementById("test-gift-field").hidden = type !== "gift";
+      document.getElementById("test-quantity-field").hidden = !["gift", "like"].includes(type);
+    }
   });
 
   function validateCue(speech, action) {
@@ -184,18 +219,23 @@
     if (/[【\[]台词[:：]/u.test(action)) throw new Error("请把角色要说的话填到台词栏");
   }
 
-  async function setRoleImage(file) {
+  async function setRoleAsset(file, kind) {
     const editing = draft;
     if (editing.uploading) return;
     editing.uploading = true;
     render();
     try {
-      const asset = await importAsset(file, "image");
+      const asset = await importAsset(file, kind);
       if (draft !== editing) return;
       commit({ ...data, assets: [...data.assets, asset] });
       window.speechSynthesis?.cancel();
-      editing.referenceId = asset.id;
-      editing.needsGeneration = true;
+      if (kind === "image") {
+        editing.referenceId = asset.id;
+        editing.needsGeneration = true;
+      } else {
+        editing.customVoiceId = asset.id;
+        editing.voice = asset.id;
+      }
       dirty = true;
     } catch (error) {
       if (draft === editing) notice(error.message);
@@ -221,16 +261,17 @@
 
   function saveRole() {
     if (draft.recordId && !dirty) return notice("角色已保存");
-    const { name, persona, voice, referenceId, appearance } = draft;
+    const { name, persona, voice, customVoiceId, referenceId, appearance } = draft;
     if (!name.trim()) throw new Error("请输入角色名称");
     if (!persona.trim()) throw new Error("请填写人设");
-    if (!voice) throw new Error("请选择音色");
+    if (!voices.some(item => item.id === voice) && !data.assets.some(item => item.id === voice && item.kind === "audio"))
+      throw new Error("请选择音色");
     if (!referenceId) throw new Error("请上传一张设定图");
     if (draft.needsGeneration || !appearance) throw new Error("请先用当前设定图生成直播形象");
     const recordId = draft.recordId || makeId();
     const current = data.roles.find(record => record.id === recordId);
     const version = { id: makeId(), number: (current?.versions.length ?? 0) + 1, name: name.trim(),
-      persona: persona.trim(), voice, referenceId, appearance };
+      persona: persona.trim(), voice, customVoiceId, referenceId, appearance };
     const next = clone(data);
     if (current) next.roles.find(record => record.id === recordId).versions.push(version);
     else next.roles.unshift({ id: recordId, versions: [version] });
@@ -251,16 +292,24 @@
     if (!draft.name.trim()) throw new Error("请输入节目名称");
     if (!getRole(data, draft.roleVersionId)) throw new Error("请选择可用的直播角色");
     if (!draft.segments.length) throw new Error("请添加至少一个段落");
+    if (draft.menus.some(menu => !menu.name.trim())) throw new Error("请填写礼物节目单名称");
     for (const [index, segment] of draft.segments.entries()) {
       try {
         if (!segment.name.trim()) throw new Error("请输入段落名称");
         if (getDuration(segment, data.assets) === undefined) throw new Error(segment.type === "live" ? "请输入 00:01 至 60:00 的有效时长" : "请选择可播放的视频");
         if (segment.type === "live") {
           if (!segment.cues.length) throw new Error("请添加至少一个剧本条目");
-          for (const cue of segment.cues) validateCue(cue.speech, cue.action);
+          for (const cue of segment.cues) {
+            if (cue.type === "topic") {
+              if (!cue.topic.trim()) throw new Error("请填写主题发挥条目的话题");
+            } else validateCue(cue.speech, cue.action);
+          }
+          const menu = draft.menus.find(item => item.id === segment.menuId);
+          if (segment.menuId && !menu?.rules.length) throw new Error("请为已挂载的节目单添加节目项");
         }
       } catch (error) {
         segmentIndex = index;
+        programTab = "timeline";
         render();
         throw error;
       }
@@ -280,8 +329,9 @@
 
   function openModal(titleText, body, footer = "", mode = "") {
     modalMode = mode;
+    modal.classList.toggle("wide-dialog", ["persona", "role-history"].includes(mode));
     modal.innerHTML = `<div class="panel-header between"><h2>${h(titleText)}</h2>${btn("关闭", "close-modal", { cls: "ghost small" })}</div>
-      <div class="modal-body">${body}</div>
+      <div class="modal-body">${body}<p class="error modal-error" role="alert" hidden></p></div>
       ${footer ? `<div class="buttons dialog-footer">${footer}</div>` : ""}`;
     if (!modal.open) modal.showModal();
   }
@@ -295,16 +345,117 @@
     if (!modal.open) closeModal();
   });
 
-  function editPolicy(segment) {
-    const p = segment.policy;
-    openModal("编辑互动策略", `<p class="hint spaced">${h(segment.name || "当前段落")}</p>
-      <label class="field-label" for="preferred">优先回应</label><textarea id="preferred" maxlength="500" class="spaced">${h(p.preferred)}</textarea>
-      <label class="field-label" for="skip">跳过情形</label><textarea id="skip" maxlength="500" class="spaced">${h(p.skip)}</textarea>
-      <label class="field-label" for="gift-mode">礼物反馈</label>
-      <select id="gift-mode">${Object.entries(giftModeLabels).map(([key, label]) => `<option value="${key}"${key === p.giftMode ? " selected" : ""}>${label}</option>`).join("")}</select>
-      <small class="hint spaced">具体台词和动作由模型按人设、本段内容和送礼事件生成。</small>
-      <label class="field-label" for="action-style">动作风格与约束</label><textarea id="action-style" maxlength="500">${h(p.style)}</textarea>`,
-      btn("取消", "close-modal") + btn("应用", "apply-policy", { cls: "primary" }));
+  function showHistory(record, id) {
+    historyRecord = record;
+    const version = record.versions.find(item => item.id === id) ?? record.versions.at(-1);
+    openModal("角色版本记录", roleHistory(record, version, data.assets), btn("关闭记录", "close-modal"), "role-history");
+    hydrateImages(modal);
+  }
+
+  function showAccount(mode) {
+    const register = mode === "register";
+    openModal(register ? "注册演示账号" : "登录演示账号", `
+      <form id="account-form" data-mode="${mode}">
+        <p class="hint spaced">账号和角色保存在本浏览器。请使用演示密码。</p>
+        <div class="field"><label class="field-label" for="account-name">用户名</label>
+          <input id="account-name" autocomplete="username" minlength="2" maxlength="30" required></div>
+        <div class="field"><label class="field-label" for="account-password">演示密码</label>
+          <input id="account-password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="8" maxlength="72" required></div>
+        <p class="error spaced" id="account-error" role="alert"></p>
+        <button type="submit" class="primary">${register ? "注册并登录" : "登录"}</button>
+      </form>`, btn(register ? "使用已有账号" : "注册新账号", register ? "login" : "register"), "account");
+  }
+
+  function switchAccount() {
+    dirty = false;
+    popup?.close();
+    history.replaceState(null, "", "#programs");
+    location.reload();
+  }
+
+  function verifyAccountSwitch() {
+    if (runtime.active) throw new Error("请先结束当前场次，再切换账号");
+    return !dirty || window.confirm("有未保存的修改，切换账号并放弃修改？");
+  }
+
+  function showRule(list, index, scope) {
+    const rule = list[index] ?? newRule(scope === "menu" ? "gift" : "comment", scope === "menu" ? "fixed" : "model");
+    editingRule = { list, index, rule };
+    openModal(scope === "menu" ? "编辑节目项" : "编辑互动触发", ruleEditor(rule, scope, data.assets),
+      btn("取消", "close-modal") + btn("应用规则", "apply-rule", { cls: "primary" }), "rule");
+    refreshRuleFields();
+  }
+
+  function refreshRuleFields() {
+    const type = document.getElementById("rule-type").value;
+    const mode = document.getElementById("rule-mode").value;
+    document.getElementById("rule-match-field").hidden = !["gift", "comment"].includes(type);
+    document.getElementById("rule-match-label").textContent = type === "gift" ? "指定礼物（留空匹配全部）" : "指定关键词（留空匹配全部）";
+    for (const option of ["model", "fixed", "clip"]) document.getElementById(`rule-${option}-fields`).hidden = option !== mode;
+  }
+
+  function applyRule() {
+    const { list, index, rule } = editingRule;
+    const value = id => document.getElementById(`rule-${id}`)?.value.trim() ?? "";
+    const type = value("type");
+    const mode = value("mode");
+    const threshold = Number(value("threshold"));
+    const cooldown = Number(value("cooldown"));
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100000) throw new Error("门槛须为 1～100000 的整数");
+    if (!value("cooldown") || !Number.isInteger(cooldown) || cooldown < 0 || cooldown > 3600) throw new Error("间隔须为 0～3600 秒的整数");
+    if (mode === "fixed") validateCue(value("speech"), value("action"));
+    if (mode === "clip" && !value("asset")) throw new Error("请选择节目视频");
+    const saved = { ...rule, type, mode, title: value("title"), enabled: document.getElementById("rule-enabled").checked,
+      match: ["gift", "comment"].includes(type) ? value("match") : "", threshold, cooldown,
+      instruction: value("instruction"), speech: value("speech"), action: value("action"), assetId: value("asset") };
+    list.splice(index, index < list.length ? 1 : 0, saved);
+    dirty = true;
+    closeModal();
+    render();
+  }
+
+  function interactionPresets(versionId, programId) {
+    const role = data.roles.find(item => item.versions.some(version => version.id === versionId));
+    const history = (data.interactionHistory ?? []).filter(item => item.roleId === role?.id);
+    const previous = data.programs.filter(program => program.id !== programId &&
+      role?.versions.some(version => version.id === program.roleVersionId));
+    return { role, history, previous };
+  }
+
+  function historyLabel(item) {
+    return item.usedAt ? `${item.name} · ${new Date(item.usedAt).toLocaleString("zh-CN", {
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+    })}` : item.name;
+  }
+
+  function showInteractionPresets() {
+    const { role, history, previous } = interactionPresets(draft.roleVersionId, draft.id);
+    openModal("复用互动规则", `<div class="stack">
+      ${btn("使用内置默认", "apply-interaction-preset", { id: "default" })}
+      <p class="hint">${role ? `同一角色 · ${h(role.versions.at(-1).name)}` : "选择直播角色后可查看该角色以往节目的规则。"} </p>
+      ${history.map(item => btn(`${h(historyLabel(item))} · 已使用`, "apply-interaction-preset", { id: item.id })).join("")}
+      ${previous.map(program => btn(`${h(program.name)} · ${program.interaction.rules.length} 条规则`, "apply-interaction-preset", { id: program.id })).join("")
+        || (role && !history.length ? '<p class="hint">该角色暂无可复用记录。</p>' : "")}
+    </div>`, btn("取消", "close-modal"));
+  }
+
+  function interactionPreset(id) {
+    if (id === "default") return newInteraction();
+    return (data.interactionHistory ?? []).find(item => item.id === id)?.interaction ??
+      data.programs.find(program => program.id === id)?.interaction;
+  }
+
+  function rememberInteraction(s) {
+    if (s.mode !== "formal") return;
+    const { role } = interactionPresets(s.role.id, s.program.id);
+    if (!role) return;
+    const history = data.interactionHistory ?? [];
+    const interaction = clone(s.program.interaction);
+    const ruleContent = policy => JSON.stringify(policy, (key, value) => key === "id" ? undefined : value);
+    const content = ruleContent(interaction);
+    const equivalent = history.find(item => item.roleId === role.id && ruleContent(item.interaction) === content);
+    const recent = { id: equivalent?.id ?? makeId(), roleId: role.id, name: s.program.name, usedAt: Date.now(), interaction };
+    commit({ ...data, interactionHistory: [recent, ...history.filter(item => item !== equivalent)].slice(0, 50) });
   }
 
   function swap(items, from, delta) {
@@ -318,14 +469,21 @@
     const s = runtime.session;
     if (!s || s.phase === "ended") return {};
     const segment = runtime.segment;
+    if (s.task?.assetId) return { type: "video", asset: data.assets.find(asset => asset.id === s.task.assetId),
+      visit: s.task.id, elapsed: (Date.now() - s.task.startedAt) / 1000 };
     const playingVideo = ["running", "awaiting_stop"].includes(s.phase) && segment?.type !== "live";
+    const menu = s.phase === "running" && !playingVideo && runtime.menu?.onStage ? runtime.menu : null;
     return {
       type: playingVideo ? segment.type : "live",
-      asset: data.assets.find(asset => asset.id === (playingVideo ? segment.assetId : s.role.appearance)),
+      asset: data.assets.find(asset => asset.id === (playingVideo ? segment.assetId : s.appearanceId)),
       visit: s.visit,
       elapsed: runtime.elapsed,
       finished: s.clipEnded,
       text: s.task?.speech,
+      menuItems: menu?.rules.filter(rule => rule.enabled).slice(0, 4).map(rule => ({
+        label: `${rule.match || eventTypes[rule.type]}${rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
+        title: rule.title || data.assets.find(asset => asset.id === rule.assetId)?.name || "才艺互动",
+      })),
     };
   }
 
@@ -357,11 +515,71 @@
     const url = new URL("stage.html", location.href);
     url.searchParams.set("channel", channelName);
     url.hash = "";
-    popup = window.open(url, channelName, "popup,width=410,height=730");
+    popup = window.open(url, channelName, "popup,width=405,height=720");
     if (!popup) notice("请允许弹出窗口后重试");
   }
 
   const setContent = (id, value) => { document.getElementById(id).innerHTML = value; };
+
+  function showAppearance(s) {
+    const record = data.roles.find(item => item.versions.some(version => version.id === s.role.id));
+    const previousLooks = new Set(record?.versions.map(version => version.appearance));
+    const history = data.assets.filter(asset => asset.id !== s.role.appearance &&
+      (previousLooks.has(asset.id) || (record && asset.roleAppearance === record.id)));
+    const asset = data.assets.find(item => item.id === s.appearanceId);
+    const isUploading = appearanceUpload === s;
+    return `<section class="check-section">
+      <h3>本场形象</h3>
+      <div class="appearance-choice">
+        ${asset ? `<img data-asset="${h(asset.id)}" alt="当前场次形象">` : ""}
+        <div class="stack"><label class="field-label" for="session-appearance">形象来源</label>
+        <select id="session-appearance"${isUploading ? " disabled" : ""}>
+          <option value="${h(s.role.appearance)}">角色默认形象</option>
+          ${history.slice().reverse().map(item => `<option value="${h(item.id)}"${s.appearanceId === item.id ? " selected" : ""}>${h(item.name)}</option>`).join("")}
+        </select>
+        <div class="buttons">${btn(isUploading ? "正在读取图片…" : "上传本场妆造", "pick-appearance", { cls: "small", disabled: isUploading })}</div>
+        <input id="appearance-file" type="file" accept="image/jpeg,image/png" hidden>
+        <p class="hint">9:16 JPG / PNG · 应用于当前场次，并留存到该角色的妆造记录。</p></div>
+      </div>
+    </section>`;
+  }
+
+  function showSessionInteraction(s) {
+    const { history, previous } = interactionPresets(s.role.id, s.program.id);
+    const option = (id, name) => `<option value="${h(id)}"${id === s.interactionSource ? " selected" : ""}>${h(name)}</option>`;
+    return `<div class="check-section">
+      <label class="field-label" for="session-interaction">本场互动规则</label>
+      <select id="session-interaction">
+        ${option("program", "沿用节目配置")}${option("default", "使用内置默认")}
+        ${history.length ? `<optgroup label="该角色用过的规则">${history.map(item => option(item.id, historyLabel(item))).join("")}</optgroup>` : ""}
+        ${previous.length ? `<optgroup label="该角色已保存的节目">${previous.map(item => option(item.id, item.name)).join("")}</optgroup>` : ""}
+      </select>
+      <p class="hint">节目单仍按各段落的挂载执行。</p>
+    </div>`;
+  }
+
+  async function uploadAppearance(file) {
+    const s = runtime.session;
+    if (!file || s?.phase !== "ready" || appearanceUpload === s) return;
+    appearanceUpload = s;
+    showPreflight();
+    let failure;
+    try {
+      const asset = await importAsset(file, "image");
+      if (runtime.session !== s || s.phase !== "ready") return;
+      asset.roleAppearance = data.roles.find(item => item.versions.some(version => version.id === s.role.id)).id;
+      commit({ ...data, assets: [...data.assets, asset] });
+      runtime.setAppearance(asset.id);
+    } catch (error) { failure = error.message; }
+    finally {
+      appearanceUpload = undefined;
+      if (modalMode === "preflight") showPreflight();
+      if (route[0] === "director") drawDirector();
+    }
+    if (failure) notice(failure);
+  }
+
+  const canStart = () => runtime.canStart && appearanceUpload !== runtime.session;
 
   function showPreflight() {
     if (!runtime.active) return;
@@ -371,22 +589,25 @@
     const confirm = (id, label, disabled = false) =>
       btn(checks[id] ? "已确认 · 撤销" : label, "toggle-check", { id, cls: "small", disabled });
     const local = row("节目与素材", pill("形象与节目已锁定", "good")) +
-      row("节目窗口", checks.source ? pill("已就绪", "good") : btn("打开节目窗口", "open-stage", { cls: "small" }));
+      row("节目窗口 · 9:16", checks.source ? pill("已就绪", "good") : btn("打开节目窗口", "open-stage", { cls: "small" }));
+    const setup = s.phase === "ready" ? showAppearance(s) + showSessionInteraction(s) : "";
     if (s.mode === "rehearsal") {
-      openModal("播前检查", local, btn("关闭检查", "close-modal"), "preflight");
+      openModal("播前检查", setup + local, btn("关闭检查", "close-modal"), "preflight");
+      hydrateImages(modal);
       return;
     }
 
     const capture = row("直播伴侣采集预览", confirm("audio", "确认预览有画有声", !checks.source));
     const online = checks.live
       ? row("抖音观众端画面与声音", confirm("audience", "确认观众端音画", !checks.source || !checks.audio)) +
-        row("本场评论与礼物接收", runtime.needsInteraction
+        row("本场直播互动接收", runtime.needsInteraction
           ? confirm("interaction", "确认互动接收") : pill("本场未启用互动"))
       : row("观众端音画与本场互动", pill("待直播伴侣开播", "pending"));
     const liveButton = s.phase === "ready" ? btn(checks.live ? "撤销开播确认" : "模拟已在伴侣开播", "toggle-check",
-      { id: "live", cls: "small", disabled: !checks.live && !runtime.canMarkLive }) : "";
+      { id: "live", cls: "small", disabled: !checks.live && (!runtime.canMarkLive || appearanceUpload === s) }) : "";
     openModal("正式场次准备", `
       <p class="hint">演示中，开播和核验由按钮模拟。</p>
+      ${setup}
       <section class="check-section">
         <h3>播前检查</h3>
         ${local}${capture}
@@ -395,10 +616,11 @@
       <section class="check-section">
         <div class="between"><h3>开播后核验</h3>${liveButton}</div>
         ${online}
-        ${checks.live ? '<p class="hint">进入本场抖音直播间核对音画，验证已启用的评论或礼物能进入导播台。</p>' : ""}
+        ${checks.live ? '<p class="hint">进入本场抖音直播间核对音画，并验证启用的互动事件能进入导播台。</p>' : ""}
       </section>`,
       btn("关闭检查", "close-modal") +
-        (s.phase === "ready" ? btn("开始节目", "start", { cls: "primary", disabled: !runtime.canStart }) : ""), "preflight");
+        (s.phase === "ready" ? btn("开始节目", "start", { cls: "primary", disabled: !canStart() }) : ""), "preflight");
+    hydrateImages(modal);
   }
 
   function drawProgress() {
@@ -416,7 +638,11 @@
     const s = runtime.session;
     const events = s.events.filter(event => filter === "all" || event.type === filter);
     setContent("events", events.map(event => {
-      const label = event.type === "gift" ? `送出 ${h(event.gift)} × ${event.quantity}` : h(event.text);
+      const label = {
+        gift: `送出 ${h(event.gift)} × ${h(event.quantity)}`,
+        like: `点赞 × ${h(event.quantity)}`,
+        follow: "关注直播间", entry: "进入直播间", comment: h(event.text),
+      }[event.type];
       const reviewable = ["manual", "waiting"].includes(event.status);
       const canRespond = reviewable && runtime.canRespond(event.type);
       const status = pill(eventLabels[event.status], event.status === "completed" ? "good" : reviewable ? "pending" : "");
@@ -424,8 +650,11 @@
       return `<article class="message">
         <div class="between"><span><small class="code-time">${h(eventTime)} </small><strong>${h(event.viewer)}</strong></span>${status}</div>
         <p>${label}</p>
+        ${event.source || event.note ? `<small class="hint">${h([event.source, event.note].filter(Boolean).join(" · "))}</small>` : ""}
         ${event.reply?.speech ? `<p><small>台词</small>　${h(event.reply.speech)}</p>` : ""}
         ${event.reply?.action ? `<p><small>动作</small>　${h(event.reply.action)}</p>` : ""}
+        ${event.reply?.guidance ? `<p><small>回应提示</small>　${h(event.reply.guidance)}</p>` : ""}
+        ${event.reply?.assetId ? `<p><small>预制节目</small>　${h(data.assets.find(asset => asset.id === event.reply.assetId)?.name)}</p>` : ""}
         ${reviewable ? `<div class="buttons">
           ${btn("指定回应", "respond", { id: event.id, cls: "small", disabled: !canRespond })}
           ${btn(event.status === "manual" ? "跳过" : "撤销", event.status === "manual" ? "ignore" : "cancel-reply", { id: event.id, cls: "small ghost" })}
@@ -464,7 +693,7 @@
       (s.mode === "formal" && s.phase !== "ended" ? pill(s.checks.live ? "模拟已开播" : "待伴侣开播", s.checks.live ? "good" : "pending") : "") +
       pill(s.checks.source ? "窗口已连接" : "窗口待连接", s.checks.source ? "good" : "pending"));
     surface.show(stageSnapshot());
-    setContent("source-badge", pill(running ? segmentLabels[segment.type] : s.phase === "ended" ? "已关闭" : "待机"));
+    setContent("source-badge", pill(s.task?.assetId ? "礼物节目" : running ? segmentLabels[segment.type] : s.phase === "ended" ? "已关闭" : "待机"));
     setContent("preview-caption", s.task ?
       `<div class="stack">${s.task.speech ? `<small>台词　${h(s.task.speech)}</small>` : ""}${s.task.action ? `<small>动作　${h(s.task.action)}</small>` : ""}</div>` :
       `<small>${h(segment?.name || "等待节目")}${s.clipEnded && s.phase === "running" ? " · 已播完，等待切换" : ""}</small>`);
@@ -474,6 +703,7 @@
       <div class="time-track" aria-hidden="true"><i id="progress-bar"></i></div>
       <div id="limit-note" hidden>${pill("剧本继续演绎", "pending")} <small id="overtime" class="code-time"></small></div>
       ${segment.type === "live" ? `<p class="hint">${Math.min(s.cursor, segment.cues.length)} / ${segment.cues.length} 条已完成</p>` : ""}
+      ${s.topic ? `<p class="hint">当前话题 · ${h(s.topic)}</p>` : ""}
       ${s.attention ? `<p class="error">${h(s.attention)}</p>` : ""}
     ` : `<p class="muted spaced">${s.phase === "ready"
       ? (s.mode === "formal" ? "直播伴侣开播并完成核验后，开始节目。" : "节目窗口就绪后开始彩排。")
@@ -484,7 +714,7 @@
         btn("下一段", "next", { disabled: s.index >= s.program.segments.length - 1 }) +
         (s.attention ? btn("重试本段", "retry-segment") : "");
     } else if (s.phase === "ready") {
-      controls = btn("开始节目", "start", { cls: "primary", disabled: !runtime.canStart }) + checkButton;
+      controls = btn("开始节目", "start", { cls: "primary", disabled: !canStart() }) + checkButton;
     } else if (s.phase === "awaiting_stop") {
       controls = btn("结束场次", "end", { cls: "danger" });
     } else {
@@ -498,11 +728,12 @@
       </button>`).join("") +
       btn("跳转到选中段落", "jump", { disabled: s.index === selectedTarget }) : "");
     document.querySelector("#test-event").hidden = s.phase === "ended";
-    const enabled = segment?.type === "live" && (segment.policy.comments || segment.policy.gifts);
-    const accepts = runtime.canRespond("comment") || runtime.canRespond("gift");
+    const enabled = segment?.type === "live" &&
+      (s.program.interaction.rules.some(rule => rule.enabled) || runtime.menu?.rules.some(rule => rule.enabled));
+    const accepts = enabled && runtime.canRespond();
     setContent("response-control", enabled && running ? btn(s.autoReplies ? "暂停自主回应" : "恢复自主回应",
       "auto-response", { cls: "small", disabled: !accepts }) : "");
-    setContent("interaction-status", accepts ? h(s.autoReplies ? "按本段策略模拟自主回应" : "自主回应暂停，事件仍可查看") :
+    setContent("interaction-status", accepts ? h(s.autoReplies ? (runtime.menu ? `节目单优先 · ${runtime.menu.name}` : "使用全局互动规则") : "自主回应暂停，事件仍可查看") :
       h(running && runtime.atLimit && segment.type === "live" ? "已到计划时长 · 新互动仅展示" : "新互动仅展示"));
     drawEvents();
     drawProgress();
@@ -528,8 +759,22 @@
     drawDirector();
   }
 
-  function roleAction(action) {
+  async function roleAction(action) {
     if (action === "pick-image") document.getElementById("image-file").click();
+    if (action === "pick-voice") document.getElementById("voice-file").click();
+    if (action === "expand-persona") {
+      openModal("编辑角色人设", `<label class="field-label" for="big-persona">人设</label>
+        <textarea id="big-persona" class="persona-expanded" maxlength="2000">${h(draft.persona)}</textarea>`,
+        btn("取消", "close-modal") + btn("应用人设", "apply-persona", { cls: "primary" }), "persona");
+      document.getElementById("big-persona").focus();
+    }
+    if (action === "apply-persona") {
+      draft.persona = document.getElementById("big-persona").value;
+      dirty = true;
+      closeModal();
+      render();
+      document.getElementById("persona").focus();
+    }
     if (action === "remove-image") {
       window.speechSynthesis?.cancel();
       draft.referenceId = "";
@@ -549,6 +794,12 @@
     }
     if (action === "try-voice") {
       if (!draft.voice) throw new Error("请先选择音色");
+      const asset = data.assets.find(item => item.id === draft.voice && item.kind === "audio");
+      if (asset) {
+        const src = await assetUrl(asset);
+        openModal("试听音色样本", `<p class="hint spaced">${h(asset.name)}</p><audio class="sample-player" controls autoplay src="${h(src)}"></audio>`);
+        return;
+      }
       speak("你好，欢迎来到 PersonaFlow。", draft.voice);
       notice("正在播放本地试听");
     }
@@ -568,6 +819,58 @@
 
   async function programAction(action, id) {
     const segment = draft.segments[segmentIndex];
+    if (action === "program-tab") {
+      programTab = id;
+      if (segment?.menuId) selectedMenuId = segment.menuId;
+      render();
+      return;
+    }
+    if (action === "reuse-interaction") return showInteractionPresets();
+    if (action === "apply-interaction-preset") {
+      const source = interactionPreset(id);
+      if (!source) return;
+      draft.interaction = clone(source);
+      dirty = true;
+      closeModal();
+      render();
+      notice("已复制规则到当前节目，保存后生效");
+      return;
+    }
+    if (action === "apply-rule") return applyRule();
+    const menu = draft.menus.find(item => item.id === selectedMenuId);
+    if (action === "add-rule") return showRule(draft.interaction.rules, draft.interaction.rules.length, "global");
+    if (action === "add-menu-rule" && menu) return showRule(menu.rules, menu.rules.length, "menu");
+    if (["edit-rule", "rule-up", "remove-rule"].includes(action)) {
+      const globalList = draft.interaction.rules;
+      const scope = globalList.some(item => item.id === id) ? "global" : "menu";
+      const list = scope === "global" ? globalList : menu?.rules;
+      const index = list?.findIndex(item => item.id === id);
+      if (index === undefined || index < 0) return;
+      if (action === "edit-rule") return showRule(list, index, scope);
+      if (action === "rule-up") swap(list, index, -1);
+      if (action === "remove-rule") list.splice(index, 1);
+      dirty = true;
+      render();
+      return;
+    }
+    if (action === "add-menu") {
+      const next = { id: makeId(), name: "新节目单", onStage: true, rules: [] };
+      draft.menus.push(next);
+      selectedMenuId = next.id;
+      dirty = true;
+      render();
+      document.getElementById("menu-name").select();
+      return;
+    }
+    if (action === "remove-menu" && menu) {
+      if (!window.confirm(`删除节目单「${menu.name}」？挂载它的段落将使用全局规则。`)) return;
+      draft.menus = draft.menus.filter(item => item.id !== menu.id);
+      for (const item of draft.segments) if (item.menuId === menu.id) item.menuId = "";
+      selectedMenuId = draft.menus[0]?.id ?? "";
+      dirty = true;
+      render();
+      return;
+    }
     if (action === "add-segment") openModal("添加段落",
       `<div class="stack">${Object.entries(segmentLabels).map(([key, label]) => btn(label, "insert-segment", { id: key })).join("")}</div>`);
     if (action === "insert-segment") {
@@ -598,18 +901,6 @@
       dirty = true;
       render();
       if (action === "cue-add") document.getElementById(`speech-${segment.cues.length - 1}`)?.focus();
-    }
-    if (action === "edit-policy") editPolicy(segment);
-    if (action === "apply-policy") {
-      Object.assign(segment.policy, {
-        preferred: modal.querySelector("#preferred").value,
-        skip: modal.querySelector("#skip").value,
-        giftMode: modal.querySelector("#gift-mode").value,
-        style: modal.querySelector("#action-style").value,
-      });
-      closeModal();
-      dirty = true;
-      render();
     }
     if (action === "choose-clip") openModal("选择已有视频", `<div class="stack">${data.assets.filter(asset => asset.kind === "video").map(asset =>
       btn(`${h(asset.name)} · ${clock(asset.duration)}`, "use-clip", { id: asset.id })).join("")}</div>`);
@@ -646,10 +937,12 @@
     if (action === "prepare-formal") prepare("formal");
     if (action === "preflight") showPreflight();
     if (action === "open-stage") openStage();
+    if (action === "pick-appearance") document.getElementById("appearance-file").click();
     if (action === "toggle-check") runtime.check(id, !s.checks[id]);
-    if (action === "start" && runtime.canStart) {
+    if (action === "start" && canStart()) {
       closeModal();
       runtime.start();
+      rememberInteraction(s);
     }
     if (action === "advance") runtime.setAdvance(!s.automatic);
     if (action === "target") {
@@ -665,7 +958,6 @@
     }
     if (action === "auto-response") runtime.setAutoReplies(!s.autoReplies);
     if (["respond", "ignore", "cancel-reply"].includes(action)) runtime.review(id, action);
-    if (action === "test-gift") runtime.addEvent({ type: "gift", viewer: "夜色渐深", gift: "小心心", quantity: 1 });
     if (action === "end" && window.confirm(s.mode === "formal" ? "确认结束这场模拟直播？" : "确认结束本场彩排？")) {
       sendStage({ from: "workbench", type: "stop-speech" });
       runtime.end();
@@ -684,19 +976,69 @@
       return;
     }
     try {
-      if (route[0] === "role") roleAction(action);
+      if (action === "role-history") return showHistory(data.roles.find(item => item.id === id));
+      if (action === "select-role-version") return showHistory(historyRecord, id);
+      if (["login", "register"].includes(action)) return showAccount(action);
+      if (action === "logout" && verifyAccountSwitch()) {
+        signOut();
+        switchAccount();
+        return;
+      }
+      if (route[0] === "role") await roleAction(action);
       if (route[0] === "program") await programAction(action, id);
       if (route[0] === "director") directorAction(action, id);
     } catch (error) { notice(error.message); }
   });
 
+  modal.addEventListener("change", event => {
+    const field = event.target;
+    if (["rule-type", "rule-mode"].includes(field.id)) refreshRuleFields();
+    if (field.id === "session-appearance") runtime.setAppearance(field.value);
+    if (field.id === "session-interaction") {
+      const s = runtime.session;
+      const source = field.value === "program" ? s.baseInteraction : interactionPreset(field.value);
+      if (source) runtime.setInteraction(field.value, source);
+    }
+    if (field.id === "appearance-file") uploadAppearance(field.files[0]);
+  });
+
+  modal.addEventListener("submit", async event => {
+    const form = event.target;
+    if (form.id !== "account-form") return;
+    event.preventDefault();
+    const submit = form.querySelector("[type=submit]");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      if (!verifyAccountSwitch()) return;
+      await authenticate(form.dataset.mode, form.querySelector("#account-name").value, form.querySelector("#account-password").value);
+      switchAccount();
+    } catch (error) {
+      const status = form.querySelector("#account-error");
+      status.textContent = error.message;
+    } finally { submit.disabled = false; }
+  });
+
   view.addEventListener("submit", event => {
     if (event.target.id !== "test-event") return;
     event.preventDefault();
-    const field = document.getElementById("comment");
-    if (!field.value.trim()) return notice("请先填写一条测试评论");
-    runtime.addEvent({ type: "comment", viewer: "迟点睡", text: field.value.trim() });
-    field.value = "";
+    const type = document.getElementById("test-type").value;
+    const viewer = type === "follow" || type === "entry" ? `晚归的猫 ${++testViewer}` : "迟点睡";
+    const comment = document.getElementById("comment");
+    const input = { type, viewer };
+    if (type === "comment") {
+      input.text = comment.value.trim();
+      if (!input.text) return notice("请先填写一条测试评论");
+      comment.value = "";
+    } else if (type === "gift" || type === "like") {
+      input.quantity = Number(document.getElementById("test-quantity").value);
+      if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 100000) return notice("数量须为 1～100000 的整数");
+      if (type === "gift") {
+        input.gift = document.getElementById("test-gift-name").value.trim();
+        if (!input.gift) return notice("请填写礼物名称");
+      }
+    }
+    runtime.addEvent(input);
   });
 
   window.addEventListener("hashchange", navigate);
@@ -711,6 +1053,9 @@
     runtime.tick();
     if (route[0] === "director") drawProgress();
   }, 200);
+  document.getElementById("account-access").innerHTML = account
+    ? `<span class="hint">${h(account.name)}</span>${btn("退出账号", "logout", { cls: "small" })}`
+    : `<span class="hint">演示工作区</span><div class="buttons">${btn("登录", "login", { cls: "small" })}${btn("注册", "register", { cls: "small" })}</div>`;
   navigate();
   sendStage({ from: "workbench", type: "ping" });
 })();

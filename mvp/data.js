@@ -23,27 +23,43 @@
   ];
 
   const segmentLabels = { live: "剧本演绎", transition: "预制转场", video: "预制节目" };
-  const giftModeLabels = { speech: "台词", action: "动作", both: "台词与动作" };
+  const eventTypes = { gift: "礼物", like: "点赞", follow: "累计关注", entry: "进场", comment: "评论／弹幕" };
 
-  function newPolicy() {
+  function newRule(type = "gift", mode = "model") {
+    return { id: makeId(), type, mode, enabled: true, match: "", threshold: 1, cooldown: 10, instruction: "", speech: "", action: "", assetId: "" };
+  }
+
+  function newInteraction() {
     return {
-      comments: false,
-      gifts: false,
-      preferred: "优先回应与本段相关的提问或日常分享。",
-      skip: "重复刷屏或涉及他人隐私。",
-      giftMode: "both",
-      style: "保持当前镜头和坐姿，动作自然，避免遮住脸。",
+      style: "像朋友一样聊天，动作自然。", skip: "广告、隐私",
+      rules: [
+        { ...newRule("comment"), instruction: "接住观众的感受，提出一个具体的小问题。" },
+        { ...newRule("gift"), instruction: "自然致谢后继续原话题。" },
+        { ...newRule("like", "fixed"), threshold: 20, action: "微笑着向镜头比心。" },
+        { ...newRule("follow", "fixed"), threshold: 3, speech: "谢谢刚刚关注的朋友，欢迎常来坐坐。" },
+        { ...newRule("entry"), instruction: "自然欢迎新来的观众。" },
+      ],
     };
   }
 
+  function normalizeProgram(program) {
+    if (program.interaction && program.menus) return program;
+    const policies = program.segments.filter(item => item.type === "live" && item.policy).map(item => item.policy);
+    const first = policies.find(policy => policy.comments || policy.gifts) ?? {};
+    const rules = [];
+    if (policies.some(policy => policy.comments)) rules.push(newRule("comment"));
+    if (policies.some(policy => policy.gifts)) rules.push({ ...newRule("gift"), replyMode: first.giftMode });
+    return { ...program, interaction: { style: first.style ?? "", skip: first.skip ?? "", rules }, menus: [] };
+  }
+
   function newCue(speech = "", action = "") {
-    return { id: makeId(), speech, action };
+    return { id: makeId(), type: "fixed", speech, action, topic: "" };
   }
 
   function newSegment(type = "live") {
     return {
       id: makeId(), type, name: "", duration: type === "live" ? "02:00" : "",
-      cues: type === "live" ? [newCue()] : [], policy: newPolicy(), assetId: "",
+      cues: type === "live" ? [newCue()] : [], menuId: "", assetId: "",
     };
   }
 
@@ -55,7 +71,8 @@
     { id: "dance", name: "嘉欣舞蹈", kind: "video", src: "../assets/jiaxin-talent.mp4", duration: 30.8 },
   ];
 
-  function seed() {
+  function seed(example) {
+    if (!example) return { assets: sampleAssets, roles: [], programs: [] };
     const roles = [
       { id: "jiaxin", versions: [{
         id: "jiaxin-v1", number: 1, name: "嘉欣", voice: "warm",
@@ -69,8 +86,7 @@
       }] },
     ];
     const opening = {
-      ...newSegment(), id: "opening", name: "开场聊聊", duration: "00:12",
-      policy: { ...newPolicy(), comments: true, gifts: true },
+      ...newSegment(), id: "opening", name: "开场聊聊", duration: "00:30", menuId: "night-menu",
       cues: [
         newCue("晚上好，欢迎来到深夜聊聊。今天发生了什么小事，让你现在想起来还会笑一下？",
           "保持坐姿，抬起右手朝镜头轻挥两下，再把手放回桌面。"),
@@ -82,28 +98,36 @@
       roles,
       programs: [{
         id: "night-talk", version: 1, name: "深夜聊聊", roleVersionId: "jiaxin-v1",
+        interaction: newInteraction(),
+        menus: [{ id: "night-menu", name: "深夜聊聊 · 互动节目单", onStage: true, rules: [
+          { ...newRule("gift", "fixed"), title: "比心", match: "小星星", speech: "谢谢你送的小星星，送你一个比心。", action: "双手在胸前比心，停留一秒。" },
+          { ...newRule("like", "fixed"), title: "挥手", threshold: 10, action: "抬右手向镜头轻挥两下。" },
+        ] }],
         segments: [
           opening,
           { ...newSegment("transition"), id: "cutaway", name: "才艺过门", assetId: "transition" },
           { ...newSegment("video"), id: "talent", name: "嘉欣舞蹈", assetId: "dance" },
           { ...newSegment(), id: "return", name: "聊聊近况", duration: "00:15",
-            policy: { ...newPolicy(), comments: true, gifts: true },
-            cues: [newCue("欢迎回来。刚才那段看完了，我们继续聊今天过得怎么样。")] },
+            cues: [{ ...newCue(), type: "topic", topic: "忙了一天后，你会用哪件小事让自己放松下来？" }] },
         ],
       }],
     };
   }
 
-  function loadData() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (saved?.roles && saved?.programs && saved?.assets) return saved;
-    } catch {}
-    return seed();
+  function accountKey(key, accountId) {
+    return accountId ? `${key}:${accountId}` : key;
   }
 
-  function saveData(data) {
-    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+  function loadData(accountId) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(accountKey(STORE_KEY, accountId)));
+      if (saved?.roles && saved?.programs && saved?.assets) return { ...saved, programs: saved.programs.map(normalizeProgram) };
+    } catch {}
+    return seed(!accountId);
+  }
+
+  function saveData(data, accountId) {
+    localStorage.setItem(accountKey(STORE_KEY, accountId), JSON.stringify(data));
   }
 
   function getRole(data, versionId) {
@@ -151,21 +175,22 @@
     return objectUrls.get(asset.id);
   }
 
-  async function inspectVideo(file) {
-    const player = document.createElement("video");
+  async function inspectMedia(file, kind) {
+    const player = document.createElement(kind);
+    const label = kind === "video" ? "视频" : "音频";
     const url = URL.createObjectURL(file);
     try {
       const duration = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("读取视频超时")), 8000);
+        const timer = setTimeout(() => reject(new Error(`读取${label}超时`)), 8000);
         player.onloadedmetadata = () => {
           clearTimeout(timer);
-          if (!Number.isFinite(player.duration) || player.duration <= 0) reject(new Error("视频时长无效"));
-          else if (Math.abs(player.videoWidth / player.videoHeight - 9 / 16) > 0.02) reject(new Error("请上传 9:16 竖屏视频"));
+          if (!Number.isFinite(player.duration) || player.duration <= 0) reject(new Error(`${label}时长无效`));
+          else if (kind === "video" && player.videoWidth * 16 !== player.videoHeight * 9) reject(new Error("请上传 9:16 竖屏视频"));
           else resolve(player.duration);
         };
         player.onerror = () => {
           clearTimeout(timer);
-          reject(new Error("无法读取此视频"));
+          reject(new Error(`无法读取此${label}`));
         };
         player.preload = "metadata";
         player.src = url;
@@ -177,20 +202,45 @@
     }
   }
 
+  async function inspectAudio(file) {
+    const extension = file.name.toLowerCase().split(".").at(-1);
+    if (!["wav", "mp3", "m4a"].includes(extension)) throw new Error("请选择 16-bit WAV、MP3 或 M4A 音频");
+    const header = new DataView(await file.slice(0, 12).arrayBuffer());
+    if (header.byteLength < 12) throw new Error("无法读取此音频");
+    if (extension === "wav") {
+      const bytes = new DataView(await file.arrayBuffer());
+      if (bytes.getUint32(0) !== 0x52494646 || bytes.getUint32(8) !== 0x57415645) throw new Error("无法读取此 WAV 音频");
+      let offset = 12;
+      while (offset + 8 <= bytes.byteLength && bytes.getUint32(offset) !== 0x666d7420) {
+        const size = bytes.getUint32(offset + 4, true);
+        offset += 8 + size + (size % 2);
+      }
+      if (offset + 24 > bytes.byteLength || bytes.getUint16(offset + 22, true) !== 16) throw new Error("请上传 16-bit WAV 音频");
+    }
+    if (extension === "m4a" && header.getUint32(4) !== 0x66747970) throw new Error("无法读取此 M4A 音频");
+    if (extension === "mp3" && header.getUint32(0) >>> 8 !== 0x494433 && (header.getUint16(0) & 0xffe0) !== 0xffe0) throw new Error("无法读取此 MP3 音频");
+    const duration = await inspectMedia(file, "audio");
+    if (duration > 60) throw new Error("音频最长 60 秒");
+    return duration;
+  }
+
   async function importAsset(file, kind) {
     const image = kind === "image";
-    const allowed = image ? ["image/jpeg", "image/png"] : ["video/mp4"];
-    if (!allowed.includes(file.type)) throw new Error(image ? "请选择 JPG 或 PNG 图片" : "请选择 MP4 视频");
-    const limit = image ? 10 : 80;
-    if (file.size > limit * 1024 * 1024) throw new Error(`素材超过 ${limit} MB`);
+    if (image && !["image/jpeg", "image/png"].includes(file.type)) throw new Error("请选择 JPG 或 PNG 图片");
+    if (kind === "video" && file.type !== "video/mp4") throw new Error("请选择 MP4 视频");
+    const limit = kind === "video" ? 80 : 10;
+    if (file.size > limit * 1024 * 1024 || (kind === "audio" && file.size === limit * 1024 * 1024))
+      throw new Error(kind === "audio" ? "音频文件须小于 10 MB" : `素材超过 ${limit} MB`);
     let duration;
     if (image) {
-      try {
-        const bitmap = await createImageBitmap(file);
-        bitmap.close();
-      } catch { throw new Error("图片无法解码"); }
+      const bitmap = await createImageBitmap(file).catch(() => { throw new Error("图片无法解码"); });
+      const { width, height } = bitmap;
+      bitmap.close();
+      if (width * 16 !== height * 9) throw new Error(`图片须为 9:16，当前为 ${width} × ${height}`);
+    } else if (kind === "audio") {
+      duration = await inspectAudio(file);
     } else {
-      duration = await inspectVideo(file);
+      duration = await inspectMedia(file, "video");
     }
     const asset = { id: makeId(), name: file.name, kind, duration };
     const db = await openAssets();
@@ -231,7 +281,7 @@
   }
 
   globalThis.PersonaFlowMvp = {
-    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, giftModeLabels, newPolicy,
-    newCue, newSegment, loadData, saveData, getRole, getDuration, assetUrl, importAsset, speak, connectStage,
+    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, newRule, newInteraction,
+    newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, getDuration, assetUrl, importAsset, speak, connectStage,
   };
 })();
