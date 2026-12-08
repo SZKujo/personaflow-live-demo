@@ -1,10 +1,10 @@
 (() => {
   "use strict";
 
-  const { clock, eventTypes, getDuration, getRole, html: h, roleReferenceId, segmentLabels, triggerUsesCount, voices } = globalThis.PersonaFlowMvp;
+  const { clock, eventTypes, getDuration, getRole, html: h, roleReferenceId, roleVideos, segmentLabels, triggerUsesCount, voices } = globalThis.PersonaFlowMvp;
 
   const btn = (label, action, { id = "", cls = "", disabled = false } = {}) => `<button type="button"
-    data-action="${action}"${id ? ` data-id="${h(id)}"` : ""}${cls ? ` class="${cls}"` : ""}${disabled ? " disabled" : ""}>${label}</button>`;
+    data-action="${action}"${id !== "" ? ` data-id="${h(id)}"` : ""}${cls ? ` class="${cls}"` : ""}${disabled ? " disabled" : ""}>${label}</button>`;
 
   const pill = (label, tone = "") => `<span class="pill${tone ? ` ${tone}` : ""}">${h(label)}</span>`;
   const image = (id, alt) => id ? `<img data-asset="${h(id)}" alt="${h(alt)}">` : "";
@@ -97,6 +97,27 @@
       `<div class="tile-list">${cards || '<p class="empty">还没有节目</p>'}</div>`;
   }
 
+  function libraryView(data, roleId) {
+    const role = data.roles.find(item => item.id === roleId);
+    const assets = data.assets.filter(asset => asset.kind === "video" &&
+      (role ? asset.roleIds?.includes(role.id) : !asset.roleIds?.length));
+    const options = data.roles.map(item => `<option value="${h(item.id)}"${selected(item.id === roleId)}>${h(item.versions.at(-1).name)}</option>`).join("");
+    const hasUnassigned = data.assets.some(asset => asset.kind === "video" && !asset.roleIds?.length);
+    const list = assets.map(asset => `<article class="asset-row library-asset"><div class="asset-text"><strong>${h(asset.name)}</strong>
+      <small class="hint">MP4 · ${clock(asset.duration)}</small></div>
+      <div class="buttons">${btn("预览", "library-preview", { id: asset.id, cls: "small" })}
+        ${role ? "" : btn("归入角色", "assign-video", { id: asset.id, cls: "small", disabled: !data.roles.length })}
+        ${btn("移除", "remove-video", { id: asset.id, cls: "small ghost" })}</div></article>`).join("");
+    return heading("素材库", "按角色管理转场、节目和互动视频，角色的各个版本共用素材。") +
+      `<section class="panel panel-body">
+        ${field("所属角色", `<select id="library-role">${options}
+          ${hasUnassigned || !options ? `<option value=""${selected(!roleId)}>${hasUnassigned ? "待归属的历史视频" : "暂无角色"}</option>` : ""}</select>`, "library-role")}
+        <div class="between spaced">${btn("上传视频", "library-upload", { cls: "primary", disabled: !role })}<small class="hint">MP4 · 9:16 · 最大 80 MB</small></div>
+        <input id="library-video" type="file" accept="video/mp4" hidden>
+        <div class="stack">${list || (role ? '<p class="empty">该角色还没有预制视频。</p>' : '<p class="empty">创建角色后即可上传视频。</p>')}</div>
+      </section>`;
+  }
+
   function timeline(program, index, assets) {
     let elapsed = 0;
     let known = true;
@@ -105,11 +126,11 @@
       const start = known && seconds !== undefined ? clock(elapsed) : "待确认";
       known &&= seconds !== undefined;
       elapsed += seconds ?? 0;
-      return `<button type="button" class="segment-row${i === index ? " selected" : ""}"
+      return `<button type="button" draggable="true" class="segment-row${i === index ? " selected" : ""}"
         data-action="select-segment" data-id="${i}" aria-pressed="${i === index}">
         <span class="code-time segment-short">${start}</span>
         <span><strong>${h(segment.name || "未命名段落")}</strong>
-          <small>${segment.type === "live" ? `${segment.cues.length} 条剧本${segment.menuId ? " · 已挂节目单" : ""}` : (segment.assetId ? "素材已就绪" : "待选择素材")}</small></span>
+          <small>${segment.type === "live" ? `${segment.scriptMode === "topic" ? "主题发挥" : `${segment.cues.length} 条定稿`}${segment.menuEnabled ? " · 已挂节目单" : ""}` : (segment.assetId ? "素材已就绪" : "待选择素材")}</small></span>
         ${pill(segmentLabels[segment.type], segment.type === "live" ? "purple" : "pending")}
         <span class="code-time segment-short">${seconds === undefined ? "—" : clock(seconds)}</span>
       </button>`;
@@ -121,13 +142,10 @@
 
   function cueRows(cues) {
     return cues.map((cue, index) => `<div class="cue-row">
-      ${field("条目类型", `<select id="cue-type-${index}" data-cue="${index}" data-part="type">
-        <option value="fixed">定稿演绎</option><option value="topic"${selected(cue.type === "topic")}>主题发挥</option></select>`, `cue-type-${index}`)}
-      ${cue.type === "topic" ?
-        field("本段话题", area(`topic-${index}`, cue.topic, `maxlength="500" data-cue="${index}" data-part="topic" placeholder="描述要聊的话题、希望追问的方向"`), `topic-${index}`) : `<div class="grid-fields">
+      <div class="grid-fields">
         ${field("台词", area(`speech-${index}`, cue.speech, `maxlength="200" data-cue="${index}" data-part="speech" placeholder="角色实际说出的话"`), `speech-${index}`)}
         ${field("动作描述", area(`action-${index}`, cue.action, `maxlength="500" data-cue="${index}" data-part="action" placeholder="描述角色怎么动"`), `action-${index}`)}
-      </div>`}
+      </div>
       <div class="buttons">
         ${btn("↑ 上移", "cue-up", { id: index, cls: "small", disabled: !index })}
         ${btn("↓ 下移", "cue-down", { id: index, cls: "small", disabled: index === cues.length - 1 })}
@@ -142,16 +160,30 @@
     const clip = assets.find(asset => asset.id === segment.assetId);
     const media = `<div class="field"><span class="field-label">预制视频</span>
       <div class="asset-row"><div class="asset-text">${h(clip ? `${clip.name} · ${clock(clip.duration)}` : "尚未选择视频")}</div>${btn("预览", "preview-clip", { disabled: !clip })}</div>
-      <div class="buttons spaced" style="margin-top:8px">${btn("选择已有视频", "choose-clip")}${btn("上传视频", "pick-video")}</div>
-      <input id="video-file" type="file" accept="video/mp4" hidden><small>MP4 · 9:16 · 最大 80 MB</small>
+      <div class="buttons" style="margin-top:8px">${btn("从素材库选择", "choose-clip")}</div>
+      <small class="hint">只显示当前角色的预制视频。</small>
     </div>`;
     const live = `<div class="grid-fields narrow">${name}
         ${field("计划时长", text("duration", segment.duration, 'placeholder="MM:SS" data-segment="duration" class="code-time"'), "duration")}
       </div><p class="hint spaced">到达计划时长后，等本段台词与动作演完再切换。</p>
-      <div class="field"><span class="field-label">剧本条目</span>${cueRows(segment.cues)}${btn("＋ 添加条目", "cue-add", { cls: "small" })}</div>
-      ${field("本段礼物节目单", `<div class="inline-field"><select id="segment-menu" data-segment="menuId">
-        <option value="">仅使用全局互动</option>${menus.map(menu => `<option value="${h(menu.id)}"${selected(menu.id === segment.menuId)}>${h(menu.name)}</option>`).join("")}
-        </select>${btn("配置节目单", "program-tab", { id: "interaction" })}</div>`, "segment-menu")}`;
+      ${field("剧本方式", `<select id="segment-script" data-segment="scriptMode">
+        <option value="fixed">定稿演绎</option><option value="topic"${selected(segment.scriptMode === "topic")}>主题发挥</option>
+      </select>`, "segment-script")}
+      ${segment.scriptMode === "topic"
+        ? field("主题描述", area("segment-topic", segment.topic, 'rows="5" maxlength="500" data-segment="topic" placeholder="告诉主播本段聊什么、可以往哪些方向发挥"'), "segment-topic")
+        : `<div class="field"><span class="field-label">台词与动作</span>${cueRows(segment.cues)}${btn("＋ 添加台词与动作", "cue-add", { cls: "small" })}</div>`}
+      <div class="field">
+        <span class="field-label">全局互动设置</span>
+        <label><input type="checkbox" data-segment="globalInteraction"${segment.globalInteraction ? " checked" : ""}> 使用全局互动</label>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" data-segment="menuEnabled"${segment.menuEnabled ? " checked" : ""}> 启用本段礼物节目单</label>
+        ${segment.menuEnabled ? field("礼物节目单", `<div class="inline-field"><select id="segment-menu" data-segment="menuId">
+          <option value="">选择节目单</option>${menus.map(menu => `<option value="${h(menu.id)}"${selected(menu.id === segment.menuId)}>${h(menu.name)}</option>`).join("")}
+          </select>${btn("配置节目单", "program-tab", { id: "interaction" })}</div>`, "segment-menu") : ""}
+        <small class="hint">${segment.globalInteraction ? (segment.menuEnabled ? "全局互动和节目单同时生效，节目单优先。" : "仅使用全局互动。") :
+          (segment.menuEnabled ? "仅响应节目单中的互动。" : "完全不互动，按设定演绎。")}</small>
+      </div>`;
     return `<div class="panel-body">${segment.type === "live" ? live : name + media}
       <div class="buttons">
         ${btn("上移", "segment-up", { disabled: index === 0 })}
@@ -165,6 +197,7 @@
     const roleOptions = data.roles.flatMap(item => item.versions.slice().reverse()).map(role =>
       `<option value="${h(role.id)}"${selected(role.id === program.roleVersionId)}>${h(role.name)} · 版本 ${role.number}</option>`).join("");
     const segment = program.segments[index];
+    const clips = roleVideos(data, program.roleVersionId);
     return heading("节目编排", "编排实时演绎、转场和节目视频的播出顺序。") +
       `<section class="panel panel-body grid-fields spaced">
         ${field("节目名称", text("program-name", program.name, 'maxlength="40" data-program="name"'), "program-name")}
@@ -174,9 +207,9 @@
         ${btn("段落编排", "program-tab", { id:"timeline", cls: tab === "timeline" ? "primary" : "" })}
         ${btn("互动触发与节目单", "program-tab", { id:"interaction", cls: tab === "interaction" ? "primary" : "" })}
       </div>
-      ${tab === "interaction" ? interactionEditor(program, menuId, data.assets) : `<div class="flow">
-        ${panel("节目时间轴", `<div id="timeline">${timeline(program, index, data.assets)}</div>`, btn("＋ 添加段落", "add-segment", { cls: "small" }))}
-        ${panel("编辑段落", segmentEditor(segment, index, program.segments.length, data.assets, program.menus), segment ? pill(segmentLabels[segment.type]) : "")}
+      ${tab === "interaction" ? interactionEditor(program, menuId, clips) : `<div class="flow">
+        ${panel("节目时间轴", `<p class="hint timeline-hint">拖动段落可调整播出顺序。</p><div id="timeline">${timeline(program, index, clips)}</div>`, btn("＋ 添加段落", "add-segment", { cls: "small" }))}
+        ${panel("编辑段落", segmentEditor(segment, index, program.segments.length, clips, program.menus), segment ? pill(segmentLabels[segment.type]) : "")}
       </div>`}`;
   }
 
@@ -187,9 +220,11 @@
   function ruleList(rules, assets) {
     return rules.map((rule, index) => `<article class="rule-row">
       <div class="between"><strong>${eventTypes[rule.type]}${rule.match ? ` · ${h(rule.match)}` : ""}</strong>${pill(rule.enabled ? "已启用" : "已停用", rule.enabled ? "good" : "")}</div>
-      <p class="hint">${triggerUsesCount(rule.type) ? `门槛 ${h(rule.threshold)} · ` : ""}间隔 ${h(rule.cooldown)} 秒 · ${{ model: "模型自主回应", fixed: "指定台词／动作", clip: "播放预制节目" }[rule.mode]}</p>
-      <p class="rule-summary">${h(rule.mode === "model" ? rule.instruction : rule.mode === "fixed" ? [rule.speech, rule.action].filter(Boolean).join(" · ") :
-        assets.find(asset => asset.id === rule.assetId)?.name)}</p>
+      <p class="hint">${triggerUsesCount(rule.type) ? `礼物累计 ${h(rule.threshold)} 个 · ` : ""}间隔 ${h(rule.cooldown)} 秒 · ${rule.mode === "model" ? "模型自主回应" :
+        rule.assetId ? (rule.mode === "fixed" && (rule.speech || rule.action) ? "指定台词／动作 + 预制视频" : "播放预制视频") : "指定台词／动作"}</p>
+      <p class="rule-summary">${h(rule.mode === "model" ? rule.instruction : rule.mode === "fixed" ?
+        [rule.speech, rule.action].filter(Boolean).join(" · ") : "")}</p>
+      ${rule.assetId ? `<p class="hint">预制视频 · ${h(assets.find(asset => asset.id === rule.assetId)?.name ?? "待选择")}</p>` : ""}
       <div class="buttons">${btn("编辑", "edit-rule", { id: rule.id, cls: "small" })}${btn("上移", "rule-up", { id: rule.id, cls: "small", disabled: index === 0 })}${btn("移除", "remove-rule", { id: rule.id, cls: "small ghost" })}</div>
     </article>`).join("") || '<p class="hint spaced">还没有触发规则。</p>';
   }
@@ -197,7 +232,7 @@
   function interactionEditor(program, menuId, assets) {
     const menu = program.menus.find(item => item.id === menuId);
     const global = `<div class="panel-body">
-      <p class="hint spaced">按列表顺序匹配。收到抖音点赞累计通知或关注事件后，可按对应规则回应。</p>
+      <p class="hint spaced">按列表顺序匹配。评论按关键词匹配，数量门槛用于礼物，其他事件收到即可判断是否回应。</p>
       <div class="grid-fields">
         ${field("全局回应风格", area("global-style", program.interaction.style, 'rows="2" maxlength="500" data-interaction="style"'), "global-style")}
         ${field("跳过的评论关键词", text("global-skip", program.interaction.skip, 'maxlength="200" data-interaction="skip" placeholder="例如：广告、刷屏"'), "global-skip")}
@@ -205,11 +240,10 @@
       ${ruleList(program.interaction.rules, assets)}
     </div>`;
     const menus = `<div class="panel-body">
-      <p class="hint spaced">挂载后，匹配的礼物和点赞累计通知优先走节目单。礼物可配置数量门槛。</p>
+      <p class="hint spaced">节目单会在挂载段落播出时展示在画面中。匹配的礼物和点赞累计通知优先走节目单。</p>
       ${field("选择节目单", `<select id="menu-selector">${program.menus.length ? program.menus.map(item =>
         `<option value="${h(item.id)}"${selected(item.id === menuId)}>${h(item.name || "未命名节目单")}</option>`).join("") : '<option value="">暂无节目单</option>'}</select>`, "menu-selector")}
       ${menu ? `${field("节目单名称", text("menu-name", menu.name, 'maxlength="40" data-menu="name"'), "menu-name")}
-        <label class="hint spaced"><input type="checkbox" data-menu="onStage"${menu.onStage ? " checked" : ""}> 段落播出时在画面显示前四项</label>
         <div class="buttons">${btn("添加节目项", "add-menu-rule", { cls: "small primary" })}${btn("删除节目单", "remove-menu", { cls: "small ghost" })}</div>
         ${ruleList(menu.rules, assets)}` : ""}
     </div>`;
@@ -218,30 +252,32 @@
   }
 
   function ruleEditor(rule, scope, assets) {
-    const types = scope === "menu" ? ["gift", "like"] : Object.keys(eventTypes);
-    const modes = scope === "menu" ? { fixed: "指定台词／动作", clip: "播放预制节目" } : { model: "模型自主回应", fixed: "指定台词／动作" };
+    const menu = scope === "menu";
+    const types = menu ? ["gift", "like"] : Object.keys(eventTypes);
+    const modes = { model: "模型自主回应", fixed: "指定台词／动作" };
     return `<div class="stack">
       <div class="grid-fields">
         ${field("互动事件", `<select id="rule-type">${types.map(type => `<option value="${type}"${selected(type === rule.type)}>${eventTypes[type]}</option>`).join("")}</select>`, "rule-type")}
-        ${field("回应方式", `<select id="rule-mode">${Object.entries(modes).map(([value, label]) => `<option value="${value}"${selected(value === rule.mode)}>${label}</option>`).join("")}</select>`, "rule-mode")}
+        ${menu ? "" : field("回应方式", `<select id="rule-mode">${Object.entries(modes).map(([value, label]) => `<option value="${value}"${selected(value === rule.mode)}>${label}</option>`).join("")}</select>`, "rule-mode")}
       </div>
       ${scope === "menu" ? field("节目项名称", text("rule-title", rule.title, 'maxlength="14" placeholder="如比心、挥手、短片"'), "rule-title") : ""}
       <div id="rule-match-field">${field('<span id="rule-match-label">礼物名称或关键词</span>', text("rule-match", rule.match, 'maxlength="60"'), "rule-match")}</div>
       <div class="grid-fields">
-        <div id="rule-threshold-field">${field("触发门槛", text("rule-threshold", rule.threshold ?? 1, 'type="number" min="1" max="100000" step="1"'), "rule-threshold")}</div>
+        <div id="rule-threshold-field">${field("礼物数量门槛（个）", text("rule-threshold", rule.threshold ?? 1, 'type="number" min="1" max="100000" step="1"'), "rule-threshold")}<small class="hint">符合本规则的礼物累计达到此数量时触发，触发后重新计数。</small></div>
         ${field("触发间隔（秒）", text("rule-cooldown", rule.cooldown, 'type="number" min="0" max="3600" step="1"'), "rule-cooldown")}
       </div>
       <div id="rule-model-fields">${field("回应提示", area("rule-instruction", rule.instruction, 'rows="3" maxlength="500"'), "rule-instruction")}</div>
-      <div class="grid-fields" id="rule-fixed-fields">${field("回应台词", area("rule-speech", rule.speech, 'maxlength="200"'), "rule-speech")}
-        ${field("回应动作", area("rule-action", rule.action, 'maxlength="500"'), "rule-action")}</div>
-      <div id="rule-clip-fields">${field("节目视频", `<select id="rule-asset"><option value="">选择已上传的视频</option>${assets.filter(asset => asset.kind === "video").map(asset =>
-        `<option value="${h(asset.id)}"${selected(asset.id === rule.assetId)}>${h(asset.name)} · ${clock(asset.duration)}</option>`).join("")}</select>`, "rule-asset")}</div>
+      <div class="grid-fields" id="rule-fixed-fields">${field("回应台词", area("rule-speech", rule.mode === "clip" ? "" : rule.speech, 'maxlength="200"'), "rule-speech")}
+        ${field("回应动作", area("rule-action", rule.mode === "clip" ? "" : rule.action, 'maxlength="500"'), "rule-action")}</div>
+      ${menu ? field("预制视频（可选）", `<select id="rule-asset"><option value="">不绑定视频</option>${assets.map(asset =>
+        `<option value="${h(asset.id)}"${selected(asset.id === rule.assetId)}>${h(asset.name)} · ${clock(asset.duration)}</option>`).join("")}</select>
+        <small class="hint">${assets.length ? "同时设置台词或动作时，演完再播放视频。" : "先在当前角色的素材库上传视频。"}</small>`, "rule-asset") : ""}
       <label><input type="checkbox" id="rule-enabled"${rule.enabled ? " checked" : ""}> 启用规则</label>
     </div>`;
   }
 
   function directorView(program) {
-    return heading(program.name) + `<div id="session-summary" class="buttons spaced"></div>
+    return heading(program.name) + `<div id="session-summary" class="buttons spaced"></div><div id="director-setup"></div>
       <div class="director">
         ${panel("节目预览", '<div class="stage-wrap"><div class="stage" id="director-stage"></div></div><div class="panel-body" id="preview-caption"></div>', '<span id="source-badge"></span>')}
         ${panel("播出进度", '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons spaced"></div><div id="run-segments"></div></div>', '<span id="advance-badge"></span>')}
@@ -262,5 +298,5 @@
       </div>`;
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, roleHistory, programsList, programEditor, ruleEditor, refreshTimeline, directorView });
+  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, roleHistory, programsList, programEditor, libraryView, ruleEditor, refreshTimeline, directorView });
 })();

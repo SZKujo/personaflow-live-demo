@@ -24,7 +24,7 @@
 
   const segmentLabels = { live: "剧本演绎", transition: "预制转场", video: "预制节目" };
   const eventTypes = { gift: "礼物", like: "点赞累计通知", follow: "关注", entry: "进场", comment: "评论／弹幕" };
-  const triggerUsesCount = type => type !== "like" && type !== "follow";
+  const triggerUsesCount = type => type === "gift";
 
   function newRule(type = "gift", mode = "model") {
     return { id: makeId(), type, mode, enabled: true, match: "", ...(triggerUsesCount(type) ? { threshold: 1 } : {}),
@@ -44,37 +44,61 @@
     };
   }
 
-  function normalizeProgram(program) {
-    if (program.interaction && program.menus) return program;
+  function migrateSegments(segments) {
+    return segments.flatMap(segment => {
+      if (segment.type !== "live" || segment.scriptMode) return [segment];
+      const groups = [];
+      for (const cue of segment.cues) {
+        if (cue.type === "topic") groups.push({ scriptMode: "topic", topic: cue.topic, cues: [] });
+        else if (groups.at(-1)?.scriptMode === "fixed") groups.at(-1).cues.push(cue);
+        else groups.push({ scriptMode: "fixed", topic: "", cues: [cue] });
+      }
+      if (!groups.length) groups.push({ scriptMode: "fixed", topic: "", cues: [] });
+      const seconds = getDuration(segment, []) ?? 120;
+      return groups.map((group, index) => ({
+        ...segment, ...group, globalInteraction: true, menuEnabled: Boolean(segment.menuId),
+        id: index ? `${segment.id}-part-${index + 1}` : segment.id,
+        name: groups.length > 1 ? `${segment.name} · ${index + 1}` : segment.name,
+        duration: groups.length > 1
+          ? clock(Math.max(1, Math.floor(seconds * (index + 1) / groups.length) - Math.floor(seconds * index / groups.length)))
+          : segment.duration,
+      }));
+    });
+  }
+
+  function normalizeProgram(program, keepSegments = false) {
+    const segments = keepSegments ? program.segments : migrateSegments(program.segments);
+    if (program.interaction && program.menus) return { ...program, segments };
     const policies = program.segments.filter(item => item.type === "live" && item.policy).map(item => item.policy);
     const first = policies.find(policy => policy.comments || policy.gifts) ?? {};
     const rules = [];
     if (policies.some(policy => policy.comments)) rules.push(newRule("comment"));
     if (policies.some(policy => policy.gifts)) rules.push({ ...newRule("gift"), replyMode: first.giftMode });
-    return { ...program, interaction: { style: first.style ?? "", skip: first.skip ?? "", rules }, menus: [] };
+    return { ...program, segments, interaction: { style: first.style ?? "", skip: first.skip ?? "", rules }, menus: [] };
   }
 
   function newCue(speech = "", action = "") {
-    return { id: makeId(), type: "fixed", speech, action, topic: "" };
+    return { id: makeId(), speech, action };
   }
 
   function newSegment(type = "live") {
     return {
       id: makeId(), type, name: "", duration: type === "live" ? "02:00" : "",
-      cues: type === "live" ? [newCue()] : [], menuId: "", assetId: "",
+      scriptMode: "fixed", topic: "", globalInteraction: true,
+      cues: type === "live" ? [newCue()] : [], menuEnabled: false, menuId: "", assetId: "",
     };
   }
 
   const sampleAssets = [
     { id: "jiaxin-front", name: "嘉欣-正面.jpg", kind: "image", src: "../assets/jiaxin.jpg" },
     { id: "ache-front", name: "阿澈-形象.jpg", kind: "image", src: "../assets/ache.jpg" },
-    { id: "transition", name: "才艺过门", kind: "video", src: "assets/transition.mp4", duration: 2 },
-    { id: "short-program", name: "预制节目 · 测试音", kind: "video", src: "assets/program.mp4", duration: 3 },
-    { id: "dance", name: "嘉欣舞蹈", kind: "video", src: "../assets/jiaxin-talent.mp4", duration: 30.8 },
+    { id: "transition", name: "才艺过门", kind: "video", src: "assets/transition.mp4", duration: 2, roleIds: ["jiaxin"] },
+    { id: "short-program", name: "预制节目 · 测试音", kind: "video", src: "assets/program.mp4", duration: 3, roleIds: ["jiaxin"] },
+    { id: "dance", name: "嘉欣舞蹈", kind: "video", src: "../assets/jiaxin-talent.mp4", duration: 30.8, roleIds: ["jiaxin"] },
   ];
 
   function seed(example) {
-    if (!example) return { assets: sampleAssets, roles: [], programs: [] };
+    if (!example) return { assets: [], roles: [], programs: [] };
     const roles = [
       { id: "jiaxin", versions: [{
         id: "jiaxin-v1", number: 1, name: "嘉欣", voice: "warm",
@@ -88,7 +112,7 @@
       }] },
     ];
     const opening = {
-      ...newSegment(), id: "opening", name: "开场聊聊", duration: "00:30", menuId: "night-menu",
+      ...newSegment(), id: "opening", name: "开场聊聊", duration: "00:30", menuEnabled: true, menuId: "night-menu",
       cues: [
         newCue("晚上好，欢迎来到深夜聊聊。今天发生了什么小事，让你现在想起来还会笑一下？",
           "保持坐姿，抬起右手朝镜头轻挥两下，再把手放回桌面。"),
@@ -101,7 +125,7 @@
       programs: [{
         id: "night-talk", version: 1, name: "深夜聊聊", roleVersionId: "jiaxin-v1",
         interaction: newInteraction(),
-        menus: [{ id: "night-menu", name: "深夜聊聊 · 互动节目单", onStage: true, rules: [
+        menus: [{ id: "night-menu", name: "深夜聊聊 · 互动节目单", rules: [
           { ...newRule("gift", "fixed"), title: "比心", match: "小星星", speech: "谢谢你送的小星星，送你一个比心。", action: "双手在胸前比心，停留一秒。" },
           { ...newRule("like", "fixed"), title: "挥手", action: "抬右手向镜头轻挥两下。" },
         ] }],
@@ -109,8 +133,8 @@
           opening,
           { ...newSegment("transition"), id: "cutaway", name: "才艺过门", assetId: "transition" },
           { ...newSegment("video"), id: "talent", name: "嘉欣舞蹈", assetId: "dance" },
-          { ...newSegment(), id: "return", name: "聊聊近况", duration: "00:15",
-            cues: [{ ...newCue(), type: "topic", topic: "忙了一天后，你会用哪件小事让自己放松下来？" }] },
+          { ...newSegment(), id: "return", name: "聊聊近况", duration: "00:15", scriptMode: "topic",
+            topic: "忙了一天后，你会用哪件小事让自己放松下来？", cues: [] },
         ],
       }],
     };
@@ -123,7 +147,10 @@
   function loadData(accountId) {
     try {
       const saved = JSON.parse(localStorage.getItem(accountKey(STORE_KEY, accountId)));
-      if (saved?.roles && saved?.programs && saved?.assets) return { ...saved, programs: saved.programs.map(normalizeProgram) };
+      if (saved?.roles && saved?.programs && saved?.assets) {
+        const programs = saved.programs.map(program => normalizeProgram(program));
+        return { ...saved, programs, assets: migrateVideos({ ...saved, programs }) };
+      }
     } catch {}
     return seed(!accountId);
   }
@@ -134,6 +161,36 @@
 
   function getRole(data, versionId) {
     return data.roles.flatMap(record => record.versions).find(version => version.id === versionId);
+  }
+
+  function getRoleRecord(data, versionId) {
+    return data.roles.find(record => record.versions.some(version => version.id === versionId));
+  }
+
+  function programVideoIds(program) {
+    return new Set([...program.segments.map(segment => segment.assetId),
+      ...program.menus.flatMap(menu => menu.rules.map(rule => rule.assetId))].filter(Boolean));
+  }
+
+  function migrateVideos(data) {
+    const owners = new Map();
+    for (const program of data.programs) {
+      const role = getRoleRecord(data, program.roleVersionId);
+      if (!role) continue;
+      for (const id of programVideoIds(program)) {
+        if (!owners.has(id)) owners.set(id, new Set());
+        owners.get(id).add(role.id);
+      }
+    }
+    return data.assets.map(asset => asset.kind !== "video" || asset.roleIds ? asset : {
+      ...asset, roleIds: [...(owners.get(asset.id) ?? sampleAssets.find(item => item.id === asset.id)?.roleIds ?? [])]
+        .filter(id => data.roles.some(role => role.id === id)),
+    });
+  }
+
+  function roleVideos(data, versionId) {
+    const role = getRoleRecord(data, versionId);
+    return role ? data.assets.filter(asset => asset.kind === "video" && asset.roleIds?.includes(role.id)) : [];
   }
 
   function roleReferenceId(role) {
@@ -288,6 +345,7 @@
 
   globalThis.PersonaFlowMvp = {
     SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, newRule, newInteraction,
-    newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, roleReferenceId, getDuration, assetUrl, importAsset, speak, connectStage,
+    newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, getRoleRecord, roleReferenceId, roleVideos, programVideoIds,
+    getDuration, assetUrl, importAsset, speak, connectStage,
   };
 })();

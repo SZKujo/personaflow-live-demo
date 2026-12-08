@@ -38,7 +38,7 @@
       if (this.session) {
         const s = this.session;
         const { checks, mode, phase } = s;
-        s.program = normalizeProgram(s.program);
+        s.program = normalizeProgram(s.program, true);
         s.counters ??= {};
         s.appearanceId ??= roleReferenceId(s.role);
         s.baseInteraction ??= clone(s.program.interaction);
@@ -54,13 +54,17 @@
     }
 
     get segment() { return this.session?.program.segments[this.session.index]; }
+    get cues() {
+      const segment = this.segment;
+      return segment?.scriptMode === "topic" ? [{ type: "topic", topic: segment.topic }] : segment?.cues ?? [];
+    }
     get active() { return this.session && this.session.phase !== "ended"; }
     get elapsed() {
       return this.session?.startedAt ? Math.max(0, (Date.now() - this.session.startedAt) / 1000) : 0;
     }
     get atLimit() { return this.elapsed >= (this.segment?.seconds ?? Infinity); }
 
-    prepare(program, role, assets, mode) {
+    prepare(program, role, assets, mode, appearanceId = roleReferenceId(role)) {
       if (this.active) return false;
       const snapshot = clone(normalizeProgram(program));
       for (const menu of snapshot.menus) {
@@ -76,7 +80,7 @@
         },
         index: 0, visit: makeId(), startedAt: 0, cursor: 0, task: null, clipEnded: false,
         automatic: true, autoReplies: true, events: [], attention: "", topic: "",
-        appearanceId: roleReferenceId(role), counters: {},
+        appearanceId, counters: {},
         baseInteraction: clone(snapshot.interaction), interactionSource: "program",
       };
       this.commit();
@@ -106,10 +110,19 @@
 
     get needsInteraction() {
       const program = this.session?.program;
-      return program?.segments.some(segment => segment.type === "live" && (
-        program.interaction.rules.some(rule => rule.enabled) ||
-        program.menus.find(menu => menu.id === segment.menuId)?.rules.some(rule => rule.enabled)
-      ));
+      return program?.segments.some(segment => this.interactionEnabled(segment));
+    }
+
+    menuFor(segment) {
+      if (segment?.type !== "live" || segment.menuEnabled === false) return;
+      return this.session.program.menus.find(menu => menu.id === segment.menuId);
+    }
+
+    interactionEnabled(segment = this.segment) {
+      return segment?.type === "live" && (
+        (segment.globalInteraction !== false && this.session.program.interaction.rules.some(rule => rule.enabled)) ||
+        this.menuFor(segment)?.rules.some(rule => rule.enabled) === true
+      );
     }
 
     setAppearance(id) {
@@ -191,12 +204,12 @@
     }
 
     get menu() {
-      return this.session?.program.menus.find(menu => menu.id === this.segment?.menuId);
+      return this.menuFor(this.segment);
     }
 
     canRespond() {
       const s = this.session;
-      return s?.phase === "running" && this.segment.type === "live" && !(s.automatic && this.atLimit);
+      return s?.phase === "running" && this.interactionEnabled() && !(s.automatic && this.atLimit);
     }
 
     matchTrigger(input) {
@@ -204,7 +217,7 @@
         !rule.match || (rule.type === "gift" ? rule.match === input.gift : matchesRule(input.text, rule.match))
       );
       const menuRule = this.menu?.rules.find(matches);
-      const rule = menuRule || this.session.program.interaction.rules.find(matches);
+      const rule = menuRule || (this.segment.globalInteraction !== false && this.session.program.interaction.rules.find(matches));
       return rule ? { rule, source: menuRule ? this.menu.name : "全局互动", menu: Boolean(menuRule) } : null;
     }
 
@@ -304,7 +317,7 @@
     createReply(event) {
       const rule = event.rule ?? {};
       if (rule.mode === "clip") return { assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
-      if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action };
+      if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action, assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
       const { topic } = this.session;
       const mode = rule.replyMode;
       const guidance = [this.session.program.interaction.style, rule.instruction].filter(Boolean).join(" ");
@@ -337,9 +350,12 @@
         s.topic = cue.topic;
         cue = { speech: topicOpening(cue.topic), action: "放松坐姿，稍稍前倾。" };
       }
+      const prelude = cue.assetId && (cue.speech || cue.action);
+      const assetId = prelude ? "" : cue.assetId;
       s.task = {
         id: makeId(), kind, speech: cue.speech, action: cue.action, eventId: event?.id, startedAt: now,
-        assetId: cue.assetId, endsAt: now + (cue.assetId ? (cue.mediaSeconds ?? 1) * 1000 + 2500 :
+        assetId, nextAssetId: prelude ? cue.assetId : "", mediaSeconds: cue.mediaSeconds,
+        endsAt: now + (assetId ? (cue.mediaSeconds ?? 1) * 1000 + 2500 :
           Math.max(1800, (cue.speech?.length ?? 0) * 190 + 750, cue.action ? 2600 : 0)),
       };
       if (event) {
@@ -379,6 +395,12 @@
         if (changed) this.commit();
         return;
       }
+      if (s.task?.nextAssetId) {
+        Object.assign(s.task, { id: makeId(), speech: "", action: "", assetId: s.task.nextAssetId, nextAssetId: "",
+          startedAt: now, endsAt: now + (s.task.mediaSeconds ?? 1) * 1000 + 2500 });
+        this.commit();
+        return;
+      }
       const prior = s.task?.kind;
       if (s.task?.kind === "script") s.cursor++;
       if (s.task?.kind === "reply") {
@@ -391,7 +413,7 @@
       }
 
       const manual = eligible.find(event => event.manual);
-      const nextCue = segment.cues[s.cursor];
+      const nextCue = this.cues[s.cursor];
       const automatic = prior === "script" || !nextCue
         ? eligible.findLast(event => event.menu) ?? eligible.at(-1) : undefined;
       const reply = !due && (manual ?? automatic);
