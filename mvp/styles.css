@@ -143,7 +143,6 @@ button.segment-row.dragging { opacity: .5; }
 .filters button[aria-pressed=true] { color: var(--ink); background: #38333c; }
 .event-form { border-top: 1px solid var(--line); padding: 12px; }
 .event-form input { margin: 6px 0; }
-.info-line { padding: 7px 12px; color: var(--muted); font-size: 13px; }
 .modal-body { padding: 14px 18px; }
 .check-row { padding: 9px 0; border-bottom: 1px solid var(--line); }
 .check-row:last-child { border: 0; }

@@ -1,17 +1,13 @@
 (() => {
   "use strict";
 
-  const { SESSION_KEY, accountKey, clone, getDuration, makeId, normalizeProgram, roleReferenceId, triggerUsesCount } = globalThis.PersonaFlowMvp;
+  const { SESSION_KEY, accountKey, clone, getDuration, keywordTerms, makeId, normalizeProgram, roleReferenceId, triggerUsesCount } = globalThis.PersonaFlowMvp;
 
-  const eventLabels = {
-    waiting: "待回应", manual: "待人工", playing: "模拟执行中", completed: "模拟已回应",
-    skipped: "已跳过", cancelled: "已撤销", display: "仅展示",
-  };
   const eventLife = 30000;
   const giftWindow = 2000;
 
   function matchesRule(text, rule) {
-    return rule.split(/[、，,\n]/).some(term => term.trim() && text?.includes(term.trim()));
+    return keywordTerms(rule).some(term => text?.includes(term));
   }
 
   function topicOpening(topic) {
@@ -198,7 +194,7 @@
       if (s?.phase !== "running" || this.segment.type !== "live") return;
       s.autoReplies = on;
       if (!on) for (const event of s.events) {
-        if (event.status === "waiting" && !event.manual) event.status = "cancelled";
+        if (event.status === "waiting") event.status = "cancelled";
       }
       this.commit();
     }
@@ -213,12 +209,20 @@
     }
 
     matchTrigger(input) {
-      const matches = rule => rule.enabled && rule.type === input.type && (
-        !rule.match || (rule.type === "gift" ? rule.match === input.gift : matchesRule(input.text, rule.match))
-      );
-      const menuRule = this.menu?.rules.find(matches);
+      const matches = rule => {
+        if (!rule.enabled || rule.type !== input.type) return false;
+        if (rule.type === "gift") {
+          return (!rule.match || rule.match === input.gift) &&
+            (rule.minGiftDiamonds == null || (Number.isSafeInteger(input.unitDiamonds) && input.unitDiamonds >= rule.minGiftDiamonds));
+        }
+        if (rule.type === "entry") {
+          return rule.entryLevelAbove == null || (Number.isSafeInteger(input.viewerLevel) && input.viewerLevel > rule.entryLevelAbove);
+        }
+        return rule.type !== "comment" || !rule.match || matchesRule(input.text, rule.match);
+      };
+      const menuRule = this.menu?.rules.find(rule => matches(rule) && (rule.type !== "comment" || Boolean(rule.match?.trim())));
       const rule = menuRule || (this.segment.globalInteraction !== false && this.session.program.interaction.rules.find(matches));
-      return rule ? { rule, source: menuRule ? this.menu.name : "全局互动", menu: Boolean(menuRule) } : null;
+      return rule ? { rule, menu: Boolean(menuRule) } : null;
     }
 
     addEvent(input) {
@@ -230,6 +234,7 @@
       const trigger = eligible ? this.matchTrigger(input) : null;
       const existing = gift && trigger && s.events.find(event => event.status === "waiting" &&
         event.rule?.id === trigger.rule.id && event.viewer === input.viewer && event.gift === input.gift &&
+        event.unitDiamonds === input.unitDiamonds &&
         now - event.updatedAt <= giftWindow && event.visit === s.visit);
       if (existing) {
         existing.quantity += input.quantity;
@@ -237,45 +242,28 @@
       } else {
         const repeat = input.type === "comment" && s.events.some(event => event.visit === s.visit && event.viewer === input.viewer &&
           event.text === input.text && now - event.createdAt < giftWindow);
-        const skip = eligible && (repeat || matchesRule(input.text, s.program.interaction.skip) ||
+        const skip = eligible && (repeat || (!trigger?.menu && matchesRule(input.text, s.program.interaction.skip)) ||
           ["刷屏", "身份证", "手机号", "联系方式"].some(word => input.text?.includes(word)));
         const requiresReview = input.text?.startsWith("待确认");
-        let status = skip ? "skipped" : "display";
-        let note = eligible ? "未匹配启用的触发规则" : "";
-        if (trigger && !skip) {
+        let status = "display";
+        if (trigger && !skip && s.autoReplies && !requiresReview) {
           const { rule } = trigger;
           const counts = triggerUsesCount(input.type);
           const bucket = s.counters[rule.id] ??= { lastAt: null };
           if (counts) bucket.count = (bucket.count ?? 0) + (input.quantity ?? 1);
-          if (counts && bucket.count < rule.threshold) note = `累计 ${bucket.count} / ${rule.threshold}`;
-          else if (bucket.lastAt !== null && now - bucket.lastAt < rule.cooldown * 1000) note = "触发间隔未到";
-          else {
+          const meetsQuantity = !counts || bucket.count >= rule.threshold;
+          const ready = bucket.lastAt === null || now - bucket.lastAt >= rule.cooldown * 1000;
+          if (meetsQuantity && ready) {
             if (counts) bucket.count = 0;
             bucket.lastAt = now;
-            status = (!s.autoReplies || requiresReview) ? "manual" : "waiting";
-            note = "";
+            status = "waiting";
           }
         }
-        if (skip) note = "已跳过重复或命中屏蔽的评论";
-        s.events.unshift({ ...input, id: makeId(), visit: s.visit, status, note, rule: trigger?.rule,
-          source: trigger?.source, menu: trigger?.menu, createdAt: now, updatedAt: now });
+        s.events.unshift({ ...input, id: makeId(), visit: s.visit, status, rule: trigger?.rule,
+          menu: trigger?.menu, createdAt: now, updatedAt: now });
         s.events = s.events.slice(0, 60);
       }
       this.commit();
-    }
-
-    review(id, operation) {
-      const event = this.session?.events.find(item => item.id === id);
-      if (!event || !["manual", "waiting"].includes(event.status)) return;
-      if (operation === "respond") {
-        if (!this.canRespond() || event.visit !== this.session.visit || Date.now() - event.createdAt > eventLife) return;
-        event.status = "waiting";
-        event.manual = true;
-      } else {
-        event.status = operation === "ignore" ? "skipped" : "cancelled";
-      }
-      this.commit();
-      this.tick();
     }
 
     clipFinished(visit) {
@@ -297,10 +285,7 @@
       if (s?.phase !== "running") return;
       if (s.task?.assetId && s.task.id === visit) {
         const event = s.events.find(item => item.id === s.task.eventId);
-        if (event) {
-          event.status = "skipped";
-          event.note = "节目视频无法播放，已回到实时画面";
-        }
+        if (event) event.status = "skipped";
         s.task = null;
         this.commit();
         return;
@@ -320,14 +305,12 @@
       if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action, assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
       const { topic } = this.session;
       const mode = rule.replyMode;
-      const guidance = [this.session.program.interaction.style, rule.instruction].filter(Boolean).join(" ");
       if (event.type === "comment") {
         return {
           speech: topic ? `${event.viewer}，我听到了。${topicOpening(topic)}` :
             event.text.includes("累") ? `辛苦了，${event.viewer}。先歇一会儿，今天有什么想慢慢聊的？` :
             `${event.viewer}，我看到你的留言了。你愿意再跟我多说一点吗？`,
           action: "轻轻点头，认真地看向镜头。",
-          guidance,
         };
       }
       const speech = {
@@ -339,7 +322,6 @@
       return {
         speech: mode === "action" ? "" : speech[event.type],
         action: mode === "speech" ? "" : "微笑着朝镜头轻挥手。",
-        guidance,
       };
     }
 
@@ -358,10 +340,7 @@
         endsAt: now + (assetId ? (cue.mediaSeconds ?? 1) * 1000 + 2500 :
           Math.max(1800, (cue.speech?.length ?? 0) * 190 + 750, cue.action ? 2600 : 0)),
       };
-      if (event) {
-        event.status = "playing";
-        event.reply = cue;
-      }
+      if (event) event.status = "playing";
       this.commit();
       this.onCue?.(s.task, s.role.voice);
     }
@@ -381,12 +360,11 @@
       s.interactionCutoff = due;
       const eligible = [];
       for (const event of s.events) {
-        if (!["manual", "waiting"].includes(event.status)) continue;
+        if (event.status !== "waiting") continue;
         if (due || now - event.createdAt > eventLife) {
           event.status = "display";
           changed = true;
-        } else if (event.status === "waiting" && (event.manual || s.autoReplies) &&
-          (event.type !== "gift" || event.manual || now - event.updatedAt >= giftWindow)) {
+        } else if (s.autoReplies && (event.type !== "gift" || now - event.updatedAt >= giftWindow)) {
           eligible.push(event);
         }
       }
@@ -412,11 +390,10 @@
         changed = true;
       }
 
-      const manual = eligible.find(event => event.manual);
       const nextCue = this.cues[s.cursor];
       const automatic = prior === "script" || !nextCue
         ? eligible.findLast(event => event.menu) ?? eligible.at(-1) : undefined;
-      const reply = !due && (manual ?? automatic);
+      const reply = !due && automatic;
       if (reply) this.beginTask("reply", this.createReply(reply), reply);
       else if (nextCue) this.beginTask("script", nextCue);
       else if (due) this.enter(s.index + 1);
@@ -439,5 +416,5 @@
     }
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { eventLabels, Rehearsal });
+  Object.assign(globalThis.PersonaFlowMvp, { Rehearsal });
 })();

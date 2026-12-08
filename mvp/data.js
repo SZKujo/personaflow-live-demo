@@ -25,6 +25,7 @@
   const segmentLabels = { live: "剧本演绎", transition: "预制转场", video: "预制节目" };
   const eventTypes = { gift: "礼物", like: "点赞累计通知", follow: "关注", entry: "进场", comment: "评论／弹幕" };
   const triggerUsesCount = type => type === "gift";
+  const keywordTerms = (value = "") => value.split(/[、，,\n]/).map(term => term.trim()).filter(Boolean);
 
   function newRule(type = "gift", mode = "model") {
     return { id: makeId(), type, mode, enabled: true, match: "", ...(triggerUsesCount(type) ? { threshold: 1 } : {}),
@@ -128,6 +129,7 @@
         menus: [{ id: "night-menu", name: "深夜聊聊 · 互动节目单", rules: [
           { ...newRule("gift", "fixed"), title: "比心", match: "小星星", speech: "谢谢你送的小星星，送你一个比心。", action: "双手在胸前比心，停留一秒。" },
           { ...newRule("like", "fixed"), title: "挥手", action: "抬右手向镜头轻挥两下。" },
+          { ...newRule("comment", "fixed"), title: "晚安问候", match: "晚安", speech: "晚安，今晚早点休息。" },
         ] }],
         segments: [
           opening,
@@ -344,7 +346,7 @@
   }
 
   globalThis.PersonaFlowMvp = {
-    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, newRule, newInteraction,
+    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, keywordTerms, newRule, newInteraction,
     newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, getRoleRecord, roleReferenceId, roleVideos, programVideoIds,
     getDuration, assetUrl, importAsset, speak, connectStage,
   };

@@ -222,6 +222,8 @@
       <div class="between"><strong>${eventTypes[rule.type]}${rule.match ? ` · ${h(rule.match)}` : ""}</strong>${pill(rule.enabled ? "已启用" : "已停用", rule.enabled ? "good" : "")}</div>
       <p class="hint">${triggerUsesCount(rule.type) ? `礼物累计 ${h(rule.threshold)} 个 · ` : ""}间隔 ${h(rule.cooldown)} 秒 · ${rule.mode === "model" ? "模型自主回应" :
         rule.assetId ? (rule.mode === "fixed" && (rule.speech || rule.action) ? "指定台词／动作 + 预制视频" : "播放预制视频") : "指定台词／动作"}</p>
+      ${rule.type === "gift" && rule.minGiftDiamonds != null ? `<small class="hint">单个礼物 ≥ ${h(rule.minGiftDiamonds)} 钻石</small>` : ""}
+      ${rule.type === "entry" && rule.entryLevelAbove != null ? `<small class="hint">观众等级高于 ${h(rule.entryLevelAbove)} 级</small>` : ""}
       <p class="rule-summary">${h(rule.mode === "model" ? rule.instruction : rule.mode === "fixed" ?
         [rule.speech, rule.action].filter(Boolean).join(" · ") : "")}</p>
       ${rule.assetId ? `<p class="hint">预制视频 · ${h(assets.find(asset => asset.id === rule.assetId)?.name ?? "待选择")}</p>` : ""}
@@ -232,7 +234,7 @@
   function interactionEditor(program, menuId, assets) {
     const menu = program.menus.find(item => item.id === menuId);
     const global = `<div class="panel-body">
-      <p class="hint spaced">按列表顺序匹配。评论按关键词匹配，数量门槛用于礼物，其他事件收到即可判断是否回应。</p>
+      <p class="hint spaced">按列表顺序匹配。评论可按关键词筛选，礼物可设数量与单个价值，进场可设观众等级。</p>
       <div class="grid-fields">
         ${field("全局回应风格", area("global-style", program.interaction.style, 'rows="2" maxlength="500" data-interaction="style"'), "global-style")}
         ${field("跳过的评论关键词", text("global-skip", program.interaction.skip, 'maxlength="200" data-interaction="skip" placeholder="例如：广告、刷屏"'), "global-skip")}
@@ -240,7 +242,7 @@
       ${ruleList(program.interaction.rules, assets)}
     </div>`;
     const menus = `<div class="panel-body">
-      <p class="hint spaced">节目单会在挂载段落播出时展示在画面中。匹配的礼物和点赞累计通知优先走节目单。</p>
+      <p class="hint spaced">节目单随挂载段落上屏。匹配的礼物、点赞累计通知和评论／弹幕优先走节目单。</p>
       ${field("选择节目单", `<select id="menu-selector">${program.menus.length ? program.menus.map(item =>
         `<option value="${h(item.id)}"${selected(item.id === menuId)}>${h(item.name || "未命名节目单")}</option>`).join("") : '<option value="">暂无节目单</option>'}</select>`, "menu-selector")}
       ${menu ? `${field("节目单名称", text("menu-name", menu.name, 'maxlength="40" data-menu="name"'), "menu-name")}
@@ -253,7 +255,7 @@
 
   function ruleEditor(rule, scope, assets) {
     const menu = scope === "menu";
-    const types = menu ? ["gift", "like"] : Object.keys(eventTypes);
+    const types = menu ? ["gift", "like", "comment"] : Object.keys(eventTypes);
     const modes = { model: "模型自主回应", fixed: "指定台词／动作" };
     return `<div class="stack">
       <div class="grid-fields">
@@ -266,6 +268,14 @@
         <div id="rule-threshold-field">${field("礼物数量门槛（个）", text("rule-threshold", rule.threshold ?? 1, 'type="number" min="1" max="100000" step="1"'), "rule-threshold")}<small class="hint">符合本规则的礼物累计达到此数量时触发，触发后重新计数。</small></div>
         ${field("触发间隔（秒）", text("rule-cooldown", rule.cooldown, 'type="number" min="0" max="3600" step="1"'), "rule-cooldown")}
       </div>
+      ${menu ? "" : `<div id="rule-diamonds-field">
+        ${field("单个礼物价值门槛（钻石）", text("rule-diamonds", rule.minGiftDiamonds, 'type="number" min="0" step="1" placeholder="选填"'), "rule-diamonds")}
+        <small class="hint">留空不限价值。填写后，单个礼物达到该价值才计入数量门槛。</small>
+      </div>
+      <div id="rule-level-field">
+        ${field("进场等级门槛", text("rule-level", rule.entryLevelAbove, 'type="number" min="0" step="1" placeholder="选填"'), "rule-level")}
+        <small class="hint">留空不限等级。填写后，观众等级高于该值才触发。</small>
+      </div>`}
       <div id="rule-model-fields">${field("回应提示", area("rule-instruction", rule.instruction, 'rows="3" maxlength="500"'), "rule-instruction")}</div>
       <div class="grid-fields" id="rule-fixed-fields">${field("回应台词", area("rule-speech", rule.mode === "clip" ? "" : rule.speech, 'maxlength="200"'), "rule-speech")}
         ${field("回应动作", area("rule-action", rule.mode === "clip" ? "" : rule.action, 'maxlength="500"'), "rule-action")}</div>
@@ -283,12 +293,16 @@
         ${panel("播出进度", '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons spaced"></div><div id="run-segments"></div></div>', '<span id="advance-badge"></span>')}
         ${panel("实时互动", `<div class="buttons filters">
           ${btn("全部", "filter", { id: "all", cls: "small" })}${Object.entries(eventTypes).map(([type, label]) => btn(label, "filter", { id: type, cls: "small" })).join("")}
-        </div><div class="info-line" id="interaction-status"></div><div class="message-list" id="events"></div>
+        </div><div class="message-list" id="events"></div>
         <form id="test-event" class="event-form" hidden>
           ${field("模拟互动", `<select id="test-type">${["comment", "gift", "like", "follow", "entry"].map(type => `<option value="${type}">${eventTypes[type]}</option>`).join("")}</select>`, "test-type")}
           ${field("测试评论", text("comment", "", 'maxlength="200" placeholder="例如：今天加班有点累"'), "comment")}
-          <div id="test-gift-field" hidden>${field("礼物名称", text("test-gift-name", "小星星", 'maxlength="60"'), "test-gift-name")}</div>
-          <div id="test-quantity-field" hidden>${field("数量", text("test-quantity", 1, 'type="number" min="1" max="100000" disabled'), "test-quantity")}</div>
+          <div id="test-gift-field" hidden>
+            ${field("礼物名称", text("test-gift-name", "小星星", 'maxlength="60" disabled'), "test-gift-name")}
+            ${field("数量", text("test-quantity", 1, 'type="number" min="1" max="100000" disabled'), "test-quantity")}
+            ${field("单个礼物价值（钻石）", text("test-diamonds", "", 'type="number" min="0" step="1" placeholder="通知带有价值时填写" disabled'), "test-diamonds")}
+          </div>
+          <div id="test-entry-field" hidden>${field("进场观众等级", text("test-level", "", 'type="number" min="0" step="1" placeholder="通知带有等级时填写" disabled'), "test-level")}</div>
           <div id="test-like-field" hidden>
             ${field("观众昵称", text("test-liker", "迟点睡", 'maxlength="40" disabled'), "test-liker")}
             ${field("通知中的累计赞数", text("test-total-likes", 500, 'type="number" min="1" step="1" disabled'), "test-total-likes")}

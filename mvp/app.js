@@ -3,12 +3,12 @@
 
   const {
     STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
-    eventTypes, getDuration, getRole, html: h, importAsset, loadData, makeId, newCue, newInteraction,
+    eventTypes, getDuration, getRole, html: h, importAsset, keywordTerms, loadData, makeId, newCue, newInteraction,
     newRule, newSegment, getRoleRecord, roleReferenceId, roleVideos, programVideoIds,
     saveData, segmentLabels, speak, connectStage, triggerUsesCount, voices,
   } = globalThis.PersonaFlowMvp;
   const { StageSurface } = globalThis.PersonaFlowMvp;
-  const { Rehearsal, eventLabels } = globalThis.PersonaFlowMvp;
+  const { Rehearsal } = globalThis.PersonaFlowMvp;
   const { btn, directorView, libraryView, pill, programEditor, programsList, refreshTimeline, roleEditor, roleHistory, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
 
   const view = document.querySelector("#view");
@@ -249,12 +249,11 @@
     if (event.target.id === "test-type") {
       const type = event.target.value;
       document.getElementById("comment").closest(".field").hidden = type !== "comment";
-      document.getElementById("test-gift-field").hidden = type !== "gift";
-      document.getElementById("test-quantity-field").hidden = type !== "gift";
-      document.getElementById("test-quantity").disabled = type !== "gift";
-      document.getElementById("test-like-field").hidden = type !== "like";
-      document.getElementById("test-liker").disabled = type !== "like";
-      document.getElementById("test-total-likes").disabled = type !== "like";
+      for (const eventType of ["gift", "entry", "like"]) {
+        const fields = document.getElementById(`test-${eventType}-field`);
+        fields.hidden = eventType !== type;
+        for (const field of fields.querySelectorAll("input")) field.disabled = fields.hidden;
+      }
     }
   });
 
@@ -530,10 +529,26 @@
   function refreshRuleFields() {
     const type = document.getElementById("rule-type").value;
     const mode = document.getElementById("rule-mode")?.value ?? "fixed";
+    const menu = editingRule.scope === "menu";
     document.getElementById("rule-match-field").hidden = !["gift", "comment"].includes(type);
-    document.getElementById("rule-match-label").textContent = type === "gift" ? "指定礼物（留空匹配全部）" : "指定关键词（留空匹配全部）";
+    document.getElementById("rule-match-label").textContent = type === "gift" ? "指定礼物（留空匹配全部）" :
+      (menu ? "关键词（必填）" : "指定关键词（留空匹配全部）");
+    document.getElementById("rule-match").placeholder = type === "comment" ? "多个关键词用顿号分隔，包含任一个即可" : "";
     document.getElementById("rule-threshold-field").hidden = !triggerUsesCount(type);
+    if (!menu) {
+      document.getElementById("rule-diamonds-field").hidden = type !== "gift";
+      document.getElementById("rule-level-field").hidden = type !== "entry";
+    }
     for (const option of ["model", "fixed"]) document.getElementById(`rule-${option}-fields`).hidden = option !== mode;
+  }
+
+  function optionalInteger(id, label) {
+    const input = document.getElementById(id);
+    const value = input.value;
+    if (!input.validity.badInput && !value) return undefined;
+    const number = Number(value);
+    if (input.validity.badInput || !Number.isSafeInteger(number) || number < 0) throw new Error(`${label}须为非负整数`);
+    return number;
   }
 
   function applyRule() {
@@ -541,17 +556,29 @@
     const value = id => document.getElementById(`rule-${id}`)?.value.trim() ?? "";
     const type = value("type");
     const mode = scope === "menu" ? "fixed" : value("mode");
+    const match = value("match");
     const threshold = Number(value("threshold"));
     const cooldown = Number(value("cooldown"));
     if (triggerUsesCount(type) && (!Number.isInteger(threshold) || threshold < 1 || threshold > 100000))
       throw new Error("门槛须为 1～100000 的整数");
     if (!value("cooldown") || !Number.isInteger(cooldown) || cooldown < 0 || cooldown > 3600) throw new Error("间隔须为 0～3600 秒的整数");
+    if (scope === "menu" && type === "comment" && !keywordTerms(match).length) throw new Error("请输入评论或弹幕的触发关键词");
     if (mode === "fixed" && (value("speech") || value("action") || !value("asset"))) validateCue(value("speech"), value("action"));
     const saved = { ...rule, type, mode, title: value("title"), enabled: document.getElementById("rule-enabled").checked,
-      match: ["gift", "comment"].includes(type) ? value("match") : "", cooldown,
+      match: ["gift", "comment"].includes(type) ? match : "", cooldown,
       instruction: value("instruction"), speech: value("speech"), action: value("action"), assetId: value("asset") };
     if (triggerUsesCount(type)) saved.threshold = threshold;
     else delete saved.threshold;
+    delete saved.minGiftDiamonds;
+    delete saved.entryLevelAbove;
+    if (scope === "global" && type === "gift") {
+      const diamonds = optionalInteger("rule-diamonds", "礼物价值门槛");
+      if (diamonds !== undefined) saved.minGiftDiamonds = diamonds;
+    }
+    if (scope === "global" && type === "entry") {
+      const level = optionalInteger("rule-level", "进场等级门槛");
+      if (level !== undefined) saved.entryLevelAbove = level;
+    }
     list.splice(index, index < list.length ? 1 : 0, saved);
     dirty = true;
     closeModal();
@@ -616,7 +643,8 @@
     const playingVideo = ["running", "awaiting_stop"].includes(s.phase) && segment?.type !== "live";
     const menu = s.phase === "running" && !playingVideo ? runtime.menu : null;
     const menuItems = menu?.rules.filter(rule => rule.enabled).map(rule => ({
-      label: `${rule.match || eventTypes[rule.type]}${triggerUsesCount(rule.type) && rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
+      label: rule.type === "comment" ? `评论含「${rule.match}」` :
+        `${rule.match || eventTypes[rule.type]}${triggerUsesCount(rule.type) && rule.threshold > 1 ? ` × ${rule.threshold}` : ""}`,
       title: rule.title || data.assets.find(asset => asset.id === rule.assetId)?.name || "才艺互动",
     }));
     if (s.task?.assetId) return { type: "video", asset: data.assets.find(asset => asset.id === s.task.assetId),
@@ -811,26 +839,16 @@
     const events = s.events.filter(event => filter === "all" || event.type === filter);
     setContent("events", events.map(event => {
       const label = {
-        gift: `送出 ${h(event.gift)} × ${h(event.quantity)}`,
+        gift: `送出 ${h(event.gift)} × ${h(event.quantity)}${event.unitDiamonds == null ? "" : ` · 单个 ${h(event.unitDiamonds)} 钻石`}`,
         like: event.totalLikes == null ? `点赞消息 × ${h(event.quantity)}` : `本场已累计点了 ${h(event.totalLikes)} 个赞`,
-        follow: "关注直播间", entry: "进入直播间", comment: h(event.text),
+        follow: "关注直播间",
+        entry: `进入直播间${event.viewerLevel == null ? "" : ` · 观众等级 ${h(event.viewerLevel)}`}`,
+        comment: h(event.text),
       }[event.type];
-      const reviewable = ["manual", "waiting"].includes(event.status);
-      const canRespond = reviewable && runtime.canRespond(event.type);
-      const status = pill(eventLabels[event.status], event.status === "completed" ? "good" : reviewable ? "pending" : "");
       const eventTime = new Date(event.createdAt).toLocaleTimeString("zh-CN", { hour12: false });
       return `<article class="message">
-        <div class="between"><span><small class="code-time">${h(eventTime)} </small><strong>${h(event.viewer)}</strong></span>${status}</div>
+        <div><small class="code-time">${h(eventTime)} </small><strong>${h(event.viewer)}</strong></div>
         <p>${label}</p>
-        ${event.source || event.note ? `<small class="hint">${h([event.source, event.note].filter(Boolean).join(" · "))}</small>` : ""}
-        ${event.reply?.speech ? `<p><small>台词</small>　${h(event.reply.speech)}</p>` : ""}
-        ${event.reply?.action ? `<p><small>动作</small>　${h(event.reply.action)}</p>` : ""}
-        ${event.reply?.guidance ? `<p><small>回应提示</small>　${h(event.reply.guidance)}</p>` : ""}
-        ${event.reply?.assetId ? `<p><small>预制节目</small>　${h(data.assets.find(asset => asset.id === event.reply.assetId)?.name)}</p>` : ""}
-        ${reviewable ? `<div class="buttons">
-          ${btn("指定回应", "respond", { id: event.id, cls: "small", disabled: !canRespond })}
-          ${btn(event.status === "manual" ? "跳过" : "撤销", event.status === "manual" ? "ignore" : "cancel-reply", { id: event.id, cls: "small ghost" })}
-        </div>` : ""}
       </article>`;
     }).join("") || '<p class="empty">暂无互动，可使用下方工具发送测试消息。</p>');
     document.querySelectorAll('[data-action="filter"]').forEach(button =>
@@ -870,7 +888,7 @@
       (s.mode === "formal" && s.phase !== "ended" ? pill(s.checks.live ? "模拟已开播" : "待伴侣开播", s.checks.live ? "good" : "pending") : "") +
       pill(s.checks.source ? "窗口已连接" : "窗口待连接", s.checks.source ? "good" : "pending"));
     surface.show(stageSnapshot());
-    setContent("source-badge", pill(s.task?.assetId ? "礼物节目" : running ? segmentLabels[segment.type] : s.phase === "ended" ? "已关闭" : "待机"));
+    setContent("source-badge", pill(s.task?.assetId ? "互动节目" : running ? segmentLabels[segment.type] : s.phase === "ended" ? "已关闭" : "待机"));
     setContent("preview-caption", s.task ?
       `<div class="stack">${s.task.speech ? `<small>台词　${h(s.task.speech)}</small>` : ""}${s.task.action ? `<small>动作　${h(s.task.action)}</small>` : ""}</div>` :
       `<small>${h(segment?.name || "等待节目")}${s.clipEnded && s.phase === "running" ? " · 已播完，等待切换" : ""}</small>`);
@@ -910,9 +928,6 @@
     const accepts = enabled && runtime.canRespond();
     setContent("response-control", enabled && running ? btn(s.autoReplies ? "暂停自主回应" : "恢复自主回应",
       "auto-response", { cls: "small", disabled: !accepts }) : "");
-    setContent("interaction-status", accepts ? h(s.autoReplies ? (runtime.menu
-      ? `${segment.globalInteraction === false ? "仅使用节目单" : "节目单优先"} · ${runtime.menu.name}` : "使用全局互动规则") : "自主回应暂停，事件仍可查看") :
-      h(running && segment.type === "live" ? (enabled ? "已到计划时长 · 新互动仅展示" : "本段按剧本演绎") : "新互动仅展示"));
     drawEvents();
     drawProgress();
   }
@@ -1127,7 +1142,6 @@
       drawEvents();
     }
     if (action === "auto-response") runtime.setAutoReplies(!s.autoReplies);
-    if (["respond", "ignore", "cancel-reply"].includes(action)) runtime.review(id, action);
     if (action === "end" && window.confirm(s.mode === "formal" ? "确认结束这场模拟直播？" : "确认结束本场彩排？")) {
       sendStage({ from: "workbench", type: "stop-speech" });
       runtime.end();
@@ -1213,6 +1227,11 @@
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 100000) return notice("数量须为 1～100000 的整数");
       input.gift = document.getElementById("test-gift-name").value.trim();
       if (!input.gift) return notice("请填写礼物名称");
+      try { input.unitDiamonds = optionalInteger("test-diamonds", "单个礼物价值"); }
+      catch (error) { return notice(error.message); }
+    } else if (type === "entry") {
+      try { input.viewerLevel = optionalInteger("test-level", "进场观众等级"); }
+      catch (error) { return notice(error.message); }
     } else if (type === "like") {
       input.viewer = document.getElementById("test-liker").value.trim();
       input.totalLikes = Number(document.getElementById("test-total-likes").value);
