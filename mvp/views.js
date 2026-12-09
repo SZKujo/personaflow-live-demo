@@ -18,26 +18,13 @@
   const voiceName = (id, assets) => voices.find(voice => voice.id === id)?.name ??
     assets.find(asset => asset.kind === "audio" && asset.id === id)?.name ?? "未设置音色";
 
-  function roleHistory(record, version, assets) {
-    return `<div class="buttons spaced" aria-label="角色版本">${record.versions.slice().reverse().map(item =>
-      btn(`版本 ${item.number}${item.id === version.id ? " · 当前查看" : ""}`, "select-role-version", { id: item.id, disabled: item.id === version.id })).join("")}</div>
-      <div class="history-preview"><div class="stage">${image(roleReferenceId(version), version.name)}</div>
-      <div class="stack"><h3>${h(version.name)}</h3><span class="hint">音色 · ${h(voiceName(version.voice, assets))}</span>
-      <div class="field"><span class="field-label">人设</span><p class="persona-preview">${h(version.persona)}</p></div></div></div>`;
-  }
-
   function rolesList(data) {
-    let cards = "";
-    for (const role of data.roles) {
-      const version = role.versions.at(-1);
-      cards += `<article class="tile panel">${image(roleReferenceId(version), version.name)}
-        <div class="between"><h2>${h(version.name)}</h2>${pill(`版本 ${version.number}`)}</div>
-        <small>${h(voiceName(version.voice, data.assets))}</small>
-        <div class="buttons"><a class="button" href="#role/${encodeURIComponent(role.id)}">编辑</a>
-          ${btn(`版本记录（${role.versions.length}）`, "role-history", { id: role.id })}</div>
-      </article>`;
-    }
-    return heading("直播角色") + `<div class="tile-list">${cards || `<p class="empty">还没有角色</p>`}</div>`;
+    const cards = data.roles.map(role => `<article class="tile panel">${image(roleReferenceId(role), role.name)}
+      <h2>${h(role.name)}</h2><small>${h(voiceName(role.voice, data.assets))}</small>
+      <div class="buttons"><a class="button" href="#role/${encodeURIComponent(role.id)}">编辑</a>
+        <a class="button" href="#library/${encodeURIComponent(role.id)}">角色素材</a></div>
+    </article>`).join("");
+    return heading("直播角色") + `<div class="tile-list">${cards || '<p class="empty">还没有角色</p>'}</div>`;
   }
 
   function roleEditor(role, assets) {
@@ -55,6 +42,7 @@
         <div class="between"><span class="field-label">直播参考图</span>${btn(role.uploading ? "正在读取图片…" : reference ? "更换图片" : "上传图片", "pick-image", { cls: "small", disabled: role.uploading })}</div>
         <input id="image-file" type="file" accept="image/jpeg,image/png" hidden>
         ${referenceRow}
+        ${btn("从素材库选择", "pick-library-image", { cls: "small", disabled: role.uploading })}
         <small class="hint">用于生成直播画面 · 9:16 · JPG / PNG · 最大 10 MB</small>
       </div>
       <div class="field"><div class="between"><label class="field-label" for="persona">人设</label>${btn("展开编辑", "expand-persona", { cls: "small" })}</div>
@@ -81,15 +69,15 @@
 
   function programsList(data, session) {
     const cards = data.programs.map(program => {
-      const role = getRole(data, program.roleVersionId);
+      const role = getRole(data, program.roleId);
       const total = program.segments.reduce((value, segment) => value + (getDuration(segment, data.assets) ?? 0), 0);
       const active = session?.program.id === program.id && session.phase !== "ended";
       return `<article class="tile panel">${image(roleReferenceId(role), role?.name || "节目")}
-        <div class="between"><h2>${h(program.name)}</h2>${pill(active ? "场次进行中" : "可彩排", active ? "good" : "")}</div>
+        <div class="between"><h2>${h(program.name)}</h2>${pill(active ? "场次进行中" : "可开播", active ? "good" : "")}</div>
         <small>${h(role?.name || "角色未配置")} · ${program.segments.length} 段 · 预计 ${clock(total)}</small>
         <div class="buttons">
           <a class="button" href="#program/${encodeURIComponent(program.id)}">节目编排</a>
-          <a class="button primary" href="#director/${encodeURIComponent(program.id)}">进入导播台</a>
+          <a class="button primary" href="#director/${encodeURIComponent(program.id)}">${active ? "回到本场" : "准备开播"}</a>
         </div>
       </article>`;
     }).join("");
@@ -97,24 +85,35 @@
       `<div class="tile-list">${cards || '<p class="empty">还没有节目</p>'}</div>`;
   }
 
-  function libraryView(data, roleId) {
-    const role = data.roles.find(item => item.id === roleId);
-    const assets = data.assets.filter(asset => asset.kind === "video" &&
-      (role ? asset.roleIds?.includes(role.id) : !asset.roleIds?.length));
-    const options = data.roles.map(item => `<option value="${h(item.id)}"${selected(item.id === roleId)}>${h(item.versions.at(-1).name)}</option>`).join("");
-    const hasUnassigned = data.assets.some(asset => asset.kind === "video" && !asset.roleIds?.length);
-    const list = assets.map(asset => `<article class="asset-row library-asset"><div class="asset-text"><strong>${h(asset.name)}</strong>
-      <small class="hint">MP4 · ${clock(asset.duration)}</small></div>
+  function libraryView(data, scope, kind) {
+    const role = getRole(data, scope);
+    const assets = data.assets.filter(asset => (asset.kind === "image" || asset.kind === "video") &&
+      (kind === "all" || kind === asset.kind) &&
+      (role ? asset.roleIds?.includes(role.id) : scope !== "public" || !asset.roleIds?.length));
+    const options = data.roles.map(item => `<option value="${h(item.id)}"${selected(item.id === scope)}>${h(item.name)}</option>`).join("");
+    const list = assets.map(asset => `<article class="asset-row library-asset">
+      ${asset.kind === "image" ? image(asset.id, asset.name) : '<span class="file-badge">MP4</span>'}
+      <div class="asset-text"><strong>${h(asset.name)}</strong>
+        <small class="hint">${asset.kind === "image" ? "图片" : `视频 · ${clock(asset.duration)}`} · ${h(asset.roleIds?.length
+          ? asset.roleIds.map(id => getRole(data, id)?.name).filter(Boolean).join("、") : "公共")}</small>
+        ${asset.kind === "video" ? `<p class="hint">${h(asset.description || "待补充视频描述")}</p>` : ""}
+      </div>
       <div class="buttons">${btn("预览", "library-preview", { id: asset.id, cls: "small" })}
-        ${role ? "" : btn("归入角色", "assign-video", { id: asset.id, cls: "small", disabled: !data.roles.length })}
-        ${btn("移除", "remove-video", { id: asset.id, cls: "small ghost" })}</div></article>`).join("");
-    return heading("素材库", "按角色管理转场、节目和互动视频，角色的各个版本共用素材。") +
+        ${btn("编辑", "library-edit", { id: asset.id, cls: "small" })}
+        ${btn("移除", "library-remove", { id: asset.id, cls: "small ghost" })}</div></article>`).join("");
+    return heading("素材库", "管理公共和角色专用的图片、预制视频。") +
       `<section class="panel panel-body">
-        ${field("所属角色", `<select id="library-role">${options}
-          ${hasUnassigned || !options ? `<option value=""${selected(!roleId)}>${hasUnassigned ? "待归属的历史视频" : "暂无角色"}</option>` : ""}</select>`, "library-role")}
-        <div class="between spaced">${btn("上传视频", "library-upload", { cls: "primary", disabled: !role })}<small class="hint">MP4 · 9:16 · 最大 80 MB</small></div>
-        <input id="library-video" type="file" accept="video/mp4" hidden>
-        <div class="stack">${list || (role ? '<p class="empty">该角色还没有预制视频。</p>' : '<p class="empty">创建角色后即可上传视频。</p>')}</div>
+        <div class="grid-fields">
+          ${field("适用范围", `<select id="library-role"><option value="all"${selected(scope === "all")}>全部素材</option>
+            <option value="public"${selected(scope === "public")}>公共素材</option>${options}</select>`, "library-role")}
+          ${field("素材类型", `<select id="library-kind"><option value="all"${selected(kind === "all")}>全部类型</option>
+            <option value="image"${selected(kind === "image")}>图片</option><option value="video"${selected(kind === "video")}>视频</option></select>`, "library-kind")}
+        </div>
+        <div class="between spaced"><div class="buttons">
+          ${btn("上传图片", "library-upload", { id: "image" })}
+          ${btn("上传视频", "library-upload", { id: "video", cls: "primary" })}
+        </div><small class="hint">9:16 · JPG / PNG 最大 10 MB · MP4 最大 80 MB</small></div>
+        <div class="stack">${list || '<p class="empty">此筛选下暂无素材</p>'}</div>
       </section>`;
   }
 
@@ -194,14 +193,14 @@
   }
 
   function programEditor(program, index, data, tab, menuId) {
-    const roleOptions = data.roles.flatMap(item => item.versions.slice().reverse()).map(role =>
-      `<option value="${h(role.id)}"${selected(role.id === program.roleVersionId)}>${h(role.name)} · 版本 ${role.number}</option>`).join("");
+    const roleOptions = data.roles.map(role =>
+      `<option value="${h(role.id)}"${selected(role.id === program.roleId)}>${h(role.name)}</option>`).join("");
     const segment = program.segments[index];
-    const clips = roleVideos(data, program.roleVersionId);
+    const clips = roleVideos(data, program.roleId);
     return heading("节目编排", "编排实时演绎、转场和节目视频的播出顺序。") +
       `<section class="panel panel-body grid-fields spaced">
         ${field("节目名称", text("program-name", program.name, 'maxlength="40" data-program="name"'), "program-name")}
-        ${field("直播角色", `<select id="program-role" data-program="roleVersionId"><option value="">选择角色</option>${roleOptions}</select>`, "program-role")}
+        ${field("直播角色", `<select id="program-role" data-program="roleId"><option value="">选择角色</option>${roleOptions}</select>`, "program-role")}
       </section>
       <div class="buttons spaced" aria-label="节目设置">
         ${btn("段落编排", "program-tab", { id:"timeline", cls: tab === "timeline" ? "primary" : "" })}
@@ -237,7 +236,7 @@
     const global = `<div class="panel-body">
       <p class="hint spaced">按列表顺序匹配。评论可按关键词筛选，礼物可设数量与单个价值，进场可设观众等级。</p>
       <div class="grid-fields">
-        ${field("全局回应风格", area("global-style", program.interaction.style, 'rows="2" maxlength="500" data-interaction="style"'), "global-style")}
+        ${field("互动策略名称", text("global-name", program.interaction.name, 'maxlength="40" data-interaction="name" placeholder="选填，默认使用节目名称"'), "global-name")}
         ${field("跳过的评论关键词", text("global-skip", program.interaction.skip, 'maxlength="200" data-interaction="skip" placeholder="例如：广告、刷屏"'), "global-skip")}
       </div>
       ${ruleList(program.interaction.rules, assets)}
@@ -288,30 +287,20 @@
   }
 
   function directorView(program) {
-    return heading(program.name) + `<div id="session-summary" class="buttons spaced"></div><div id="director-setup"></div>
-      <div class="director">
+    return heading(program.name) + `<ol class="live-steps" id="live-steps" aria-label="开播步骤"></ol>
+      <div id="session-summary" class="buttons spaced"></div><div id="director-setup"></div>
+      <div class="director" id="director-monitor" hidden>
         ${panel("节目预览", '<div class="stage-wrap"><div class="stage" id="director-stage"></div></div><div class="panel-body" id="preview-caption"></div>', '<span id="source-badge"></span>')}
-        ${panel("播出进度", '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons spaced"></div><div id="run-segments"></div></div>', '<span id="advance-badge"></span>')}
-        ${panel("实时互动", `<div class="buttons filters">
-          ${btn("全部", "filter", { id: "all", cls: "small" })}${Object.entries(eventTypes).map(([type, label]) => btn(label, "filter", { id: type, cls: "small" })).join("")}
-        </div><div class="message-list" id="events"></div>
-        <form id="test-event" class="event-form" hidden>
-          ${field("模拟互动", `<select id="test-type">${["comment", "gift", "like", "follow", "entry"].map(type => `<option value="${type}">${eventTypes[type]}</option>`).join("")}</select>`, "test-type")}
-          ${field("测试评论", text("comment", "", 'maxlength="200" placeholder="例如：今天加班有点累"'), "comment")}
-          <div id="test-gift-field" hidden>
-            ${field("礼物名称", text("test-gift-name", "小星星", 'maxlength="60" disabled'), "test-gift-name")}
-            ${field("数量", text("test-quantity", 1, 'type="number" min="1" max="100000" disabled'), "test-quantity")}
-            ${field("单个礼物价值（钻石）", text("test-diamonds", "", 'type="number" min="0" step="1" placeholder="通知带有价值时填写" disabled'), "test-diamonds")}
+        <div class="director-side">
+          ${panel('<span id="control-title">播出进度</span>', '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons spaced"></div><div id="run-segments"></div></div>', '<span id="advance-badge"></span>')}
+          <div id="interaction-monitor">
+            ${panel("实时互动", `<div class="buttons filters">
+              ${btn("全部", "filter", { id: "all", cls: "small" })}${Object.entries(eventTypes).map(([type, label]) => btn(label, "filter", { id: type, cls: "small" })).join("")}
+            </div><div class="message-list" id="events"></div>`, '<span id="response-control"></span>')}
           </div>
-          <div id="test-entry-field" hidden>${field("进场观众等级", text("test-level", "", 'type="number" min="0" step="1" placeholder="通知带有等级时填写" disabled'), "test-level")}</div>
-          <div id="test-like-field" hidden>
-            ${field("观众昵称", text("test-liker", "迟点睡", 'maxlength="40" disabled'), "test-liker")}
-            ${field("通知中的累计赞数", text("test-total-likes", 500, 'type="number" min="1" step="1" disabled'), "test-total-likes")}
-          </div>
-          <div class="buttons"><button type="submit" class="small">发送测试互动</button></div>
-        </form>`, '<span id="response-control"></span>')}
+        </div>
       </div>`;
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, roleHistory, programsList, programEditor, libraryView, ruleEditor, refreshTimeline, directorView });
+  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, programsList, programEditor, libraryView, ruleEditor, refreshTimeline, directorView });
 })();

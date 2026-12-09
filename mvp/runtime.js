@@ -25,7 +25,7 @@
     return null;
   }
 
-  class Rehearsal {
+  class BroadcastSession {
     constructor(onChange, onCue, accountId) {
       this.storageKey = accountKey(SESSION_KEY, accountId);
       this.session = restore(this.storageKey);
@@ -33,18 +33,14 @@
       this.onCue = onCue;
       if (this.session) {
         const s = this.session;
-        const { checks, mode, phase } = s;
+        const { checks, phase } = s;
         s.program = normalizeProgram(s.program, true);
         s.counters ??= {};
         s.appearanceId ??= roleReferenceId(s.role);
-        s.baseInteraction ??= clone(s.program.interaction);
-        s.interactionSource ??= "program";
-        checks.live ??= mode === "formal" && ["running", "awaiting_stop"].includes(phase);
+        s.context ??= { lastPlayedVideo: null };
         if (phase === "ready") {
           checks.source = false;
           checks.audio = false;
-          checks.audience = false;
-          if (!checks.live) checks.interaction = false;
         }
       }
     }
@@ -60,24 +56,24 @@
     }
     get atLimit() { return this.elapsed >= (this.segment?.seconds ?? Infinity); }
 
-    prepare(program, role, assets, mode, appearanceId = roleReferenceId(role)) {
+    prepare(program, role, assets, appearanceId = roleReferenceId(role)) {
       if (this.active) return false;
       const snapshot = clone(normalizeProgram(program));
       for (const menu of snapshot.menus) {
         for (const rule of menu.rules) rule.mediaSeconds = assets.find(asset => asset.id === rule.assetId)?.duration;
       }
       this.session = {
-        id: makeId(), mode, program: {
+        id: makeId(), assets: clone(assets), program: {
           ...snapshot,
           segments: snapshot.segments.map(segment => ({ ...segment, seconds: getDuration(segment, assets) })),
         },
         role: clone(role), phase: "ready", checks: {
-          assets: true, source: false, audio: false, live: false, interaction: false, audience: false,
+          source: false, audio: false,
         },
         index: 0, visit: makeId(), startedAt: 0, cursor: 0, task: null, clipEnded: false,
         automatic: true, autoReplies: true, events: [], attention: "", topic: "",
         appearanceId, counters: {},
-        baseInteraction: clone(snapshot.interaction), interactionSource: "program",
+        context: { lastPlayedVideo: null },
       };
       this.commit();
       return true;
@@ -88,25 +84,10 @@
       if (!s || !Object.hasOwn(s.checks, name) || s.phase === "ended") return;
       const { checks } = s;
       if (checks[name] === passed) return;
-      if (name === "live" && (s.mode !== "formal" || s.phase !== "ready" || (passed && !this.canMarkLive))) return;
       if (passed && name === "audio" && !checks.source) return;
-      if (passed && name === "audience" && !(checks.live && checks.source && checks.audio)) return;
-      if (passed && name === "interaction" && !(checks.live && this.needsInteraction)) return;
       checks[name] = passed;
       if (!passed && name === "source") checks.audio = false;
-      if (!passed && ["source", "audio", "live"].includes(name)) checks.audience = false;
-      if (!passed && name === "live") checks.interaction = false;
       this.commit();
-    }
-
-    get canMarkLive() {
-      const s = this.session;
-      return s?.mode === "formal" && s.phase === "ready" && s.checks.assets && s.checks.source && s.checks.audio;
-    }
-
-    get needsInteraction() {
-      const program = this.session?.program;
-      return program?.segments.some(segment => this.interactionEnabled(segment));
     }
 
     menuFor(segment) {
@@ -121,35 +102,21 @@
       );
     }
 
-    setAppearance(id) {
-      const s = this.session;
-      if (s?.phase !== "ready" || !id || id === s.appearanceId) return;
-      s.appearanceId = id;
-      s.checks.audio = false;
-      s.checks.audience = false;
-      this.commit();
-    }
-
-    setInteraction(id, interaction) {
-      const s = this.session;
-      if (s?.phase !== "ready" || id === s.interactionSource) return;
-      s.interactionSource = id;
-      s.program.interaction = clone(interaction);
-      s.checks.interaction = false;
-      this.commit();
-    }
-
     get canStart() {
       const s = this.session;
-      if (!s || s.phase !== "ready" || !s.checks.assets || !s.checks.source) return false;
-      if (s.mode === "rehearsal") return true;
-      return this.canMarkLive && s.checks.live && s.checks.audience && (!this.needsInteraction || s.checks.interaction);
+      return s?.phase === "ready" && s.checks.source && s.checks.audio;
     }
 
     start() {
       if (!this.canStart) return;
       this.session.phase = "running";
       this.enter(0);
+    }
+
+    cancelPreparation() {
+      if (this.session?.phase !== "ready") return;
+      this.session = null;
+      this.commit();
     }
 
     enter(index) {
@@ -270,14 +237,28 @@
       const s = this.session;
       if (s?.phase !== "running") return;
       if (s.task?.assetId && s.task.id === visit) {
+        this.recordPlayedVideo(s.task.assetId);
         s.task.endsAt = Date.now();
         this.tick();
         return;
       }
       if (s.visit !== visit || this.segment?.type === "live" || s.clipEnded) return;
       s.clipEnded = true;
+      this.recordPlayedVideo(this.segment.assetId);
       this.commit();
       this.tick();
+    }
+
+    recordPlayedVideo(assetId) {
+      const s = this.session;
+      const asset = s.assets?.find(item => item.id === assetId);
+      if (!asset?.description) return;
+      s.context.lastPlayedVideo = { name: asset.name, description: asset.description };
+    }
+
+    get modelContext() {
+      const { role, topic, context } = this.session;
+      return { persona: role.persona, topic, lastPlayedVideo: context.lastPlayedVideo };
     }
 
     mediaError(visit) {
@@ -303,11 +284,13 @@
       const rule = event.rule ?? {};
       if (rule.mode === "clip") return { assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
       if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action, assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
-      const { topic } = this.session;
+      const { topic, lastPlayedVideo } = this.modelContext;
       const mode = rule.replyMode;
       if (event.type === "comment") {
         return {
-          speech: topic ? `${event.viewer}，我听到了。${topicOpening(topic)}` :
+          speech: lastPlayedVideo && /刚才|片段|视频|节目/.test(event.text)
+            ? `${event.viewer}，刚才播的是「${lastPlayedVideo.name}」。${lastPlayedVideo.description}`
+            : topic ? `${event.viewer}，我听到了。${topicOpening(topic)}` :
             event.text.includes("累") ? `辛苦了，${event.viewer}。先歇一会儿，今天有什么想慢慢聊的？` :
             `${event.viewer}，我看到你的留言了。你愿意再跟我多说一点吗？`,
           action: "轻轻点头，认真地看向镜头。",
@@ -416,5 +399,5 @@
     }
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { Rehearsal });
+  Object.assign(globalThis.PersonaFlowMvp, { BroadcastSession });
 })();

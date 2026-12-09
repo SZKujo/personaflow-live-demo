@@ -4,12 +4,12 @@
   const {
     STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
     getDuration, getRole, html: h, importAsset, keywordTerms, loadData, makeId, newCue, newInteraction,
-    newRule, newSegment, getRoleRecord, roleReferenceId, roleVideos, programVideoIds,
+    newRule, newSegment, availableToRole, roleReferenceId, roleVideos, programVideoIds,
     saveData, segmentLabels, speak, connectStage, triggerUsesCount, voices,
   } = globalThis.PersonaFlowMvp;
   const { StageSurface } = globalThis.PersonaFlowMvp;
-  const { Rehearsal } = globalThis.PersonaFlowMvp;
-  const { btn, directorView, libraryView, pill, programEditor, programsList, refreshTimeline, roleEditor, roleHistory, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
+  const { BroadcastSession } = globalThis.PersonaFlowMvp;
+  const { btn, directorView, libraryView, pill, programEditor, programsList, refreshTimeline, roleEditor, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
 
   const view = document.querySelector("#view");
   const modal = document.querySelector("#modal");
@@ -36,22 +36,19 @@
   let editingRule;
   let draggedSegment;
   let libraryRoleId;
-  let libraryUpload = false;
-  let historyRecord;
+  let libraryKind = "all";
   let appearanceUpload;
   const pendingLooks = new Map();
-  let testViewer = 0;
+  const pendingStrategies = new Map();
   let filter = "all";
   let toastTimer;
   let surface;
   let popup;
-  let modalMode = "";
 
-  const runtime = account ? new Rehearsal(
+  const runtime = account ? new BroadcastSession(
     () => {
       publishStage();
       if (route[0] === "director") drawDirector();
-      if (modalMode === "preflight") showPreflight();
     },
     task => {
       if (task.speech) sendStage({ from: "workbench", type: "speak", text: task.speech, voice: runtime.session.role.voice });
@@ -98,7 +95,7 @@
 
   async function hydrateImages(container) {
     for (const image of container.querySelectorAll("img[data-asset]")) {
-      const asset = data.assets.find(item => item.id === image.dataset.asset);
+      const asset = [...data.assets, ...(draft?.pendingAssets ?? [])].find(item => item.id === image.dataset.asset);
       try {
         const src = await assetUrl(asset);
         if (image.isConnected && src) image.src = src;
@@ -141,24 +138,24 @@
     filter = "all";
     const [page, id] = route;
     if (page === "library") {
-      libraryRoleId = id === "unassigned" ? "" : data.roles.find(item => item.id === id)?.id ?? data.roles[0]?.id ?? "";
+      libraryRoleId = id === "public" || id === "unassigned" ? "public" : getRole(data, id)?.id ?? "all";
     }
     if (page === "role") {
       const record = data.roles.find(item => item.id === id);
       if (!record && id !== "new") return go("#roles");
-      const saved = record?.versions.at(-1);
+      const saved = record;
       draft = {
         name: saved?.name ?? "", persona: saved?.persona ?? "", voice: saved?.voice ?? "",
         referenceId: roleReferenceId(saved),
         customVoiceId: saved?.customVoiceId ?? "",
-        recordId: record?.id,
+        recordId: record?.id, pendingAssets: [],
         trialSpeech: "今天过得怎么样？", trialAction: "保持坐姿，抬右手到肩旁，轻摆两下，再放回桌面。",
       };
     }
     if (page === "program") {
       const program = data.programs.find(item => item.id === id);
       if (!program && id !== "new") return go("#programs");
-      draft = program ? clone(program) : { name: "", version: 0, roleVersionId: "", segments: [], interaction: newInteraction(), menus: [] };
+      draft = program ? clone(program) : { name: "", version: 0, roleId: "", segments: [], interaction: newInteraction(), menus: [] };
       selectedMenuId = draft.menus[0]?.id ?? "";
     }
     if (page === "director" && !data.programs.some(item => item.id === id)) return go("#programs");
@@ -170,8 +167,7 @@
     switch (page) {
       case "library":
         title("", "library");
-        view.innerHTML = libraryView(data, libraryRoleId);
-        document.querySelector('[data-action="library-upload"]').disabled ||= libraryUpload;
+        view.innerHTML = libraryView(data, libraryRoleId, libraryKind);
         break;
       case "roles":
         title("", "roles", '<a class="button primary" href="#role/new">新建角色</a>');
@@ -180,11 +176,11 @@
       case "role":
         title(draft.recordId ? draft.name : "新建角色", "roles",
           `<a class="button" href="#roles">返回角色列表</a>${btn("保存角色", "save-role", { cls: "primary", disabled: draft.uploading })}`);
-        view.innerHTML = roleEditor(draft, data.assets);
+        view.innerHTML = roleEditor(draft, [...data.assets, ...draft.pendingAssets]);
         break;
       case "program":
         title(draft.name || "新建节目", "programs",
-          `${btn("保存节目", "save-program")}${btn("进入彩排", "rehearse-program", { cls: "primary" })}`);
+          `${btn("保存节目", "save-program")}${btn("准备开播", "launch-program", { cls: "primary" })}`);
         view.innerHTML = programEditor(draft, segmentIndex, data, programTab, selectedMenuId);
         break;
       case "director": {
@@ -210,7 +206,7 @@
       draft[el.dataset.role] = el.value;
       if (!["trialSpeech", "trialAction"].includes(el.dataset.role)) dirty = true;
     } else if (el.dataset.program) {
-      if (el.dataset.program === "roleVersionId") return;
+      if (el.dataset.program === "roleId") return;
       draft[el.dataset.program] = el.value;
       dirty = true;
     } else if (el.dataset.interaction) {
@@ -224,17 +220,24 @@
       if (el.dataset.segment) segment[el.dataset.segment] = el.type === "checkbox" ? el.checked : el.value;
       if (el.dataset.cue !== undefined) segment.cues[Number(el.dataset.cue)][el.dataset.part] = el.value;
       dirty = true;
-      if (!el.dataset.part) refreshTimeline(document.querySelector("#timeline"), draft, segmentIndex, roleVideos(data, draft.roleVersionId));
+      if (!el.dataset.part) refreshTimeline(document.querySelector("#timeline"), draft, segmentIndex, roleVideos(data, draft.roleId));
     }
   }
   view.addEventListener("input", readInput);
   view.addEventListener("change", event => {
     if (event.target.id === "image-file" && event.target.files[0]) setRoleAsset(event.target.files[0], "image");
     if (event.target.id === "voice-file" && event.target.files[0]) setRoleAsset(event.target.files[0], "audio");
-    if (event.target.id === "library-role") go(`#library/${encodeURIComponent(event.target.value || "unassigned")}`);
-    if (event.target.id === "library-video" && event.target.files[0]) addLibraryVideo(event.target.files[0]);
-    if (event.target.id === "director-appearance") updateAppearance(directorAppearance(), event.target.value);
+    if (event.target.id === "library-role") go(`#library/${encodeURIComponent(event.target.value)}`);
+    if (event.target.id === "library-kind") {
+      libraryKind = event.target.value;
+      render();
+    }
     if (event.target.id === "director-appearance-file") uploadAppearance(event.target.files[0], directorAppearance());
+    if (event.target.id === "session-interaction") {
+      pendingStrategies.set(route[1], event.target.value);
+      setContent("strategy-detail", strategyDetail(directorAppearance()));
+    }
+    if (event.target.id === "capture-ready") runtime.check("audio", event.target.checked);
     if (event.target.id === "program-role") changeProgramRole(event.target);
     if (["scriptMode", "globalInteraction", "menuEnabled"].includes(event.target.dataset.segment)) {
       const segment = draft.segments[segmentIndex];
@@ -246,15 +249,7 @@
       selectedMenuId = event.target.value;
       render();
     }
-    if (event.target.id === "test-type") {
-      const type = event.target.value;
-      document.getElementById("comment").closest(".field").hidden = type !== "comment";
-      for (const eventType of ["gift", "entry", "like"]) {
-        const fields = document.getElementById(`test-${eventType}-field`);
-        fields.hidden = eventType !== type;
-        for (const field of fields.querySelectorAll("input")) field.disabled = fields.hidden;
-      }
-    }
+
   });
 
   function changeProgramRole(select) {
@@ -262,14 +257,14 @@
     const bindings = [...draft.segments, ...draft.menus.flatMap(menu => menu.rules)]
       .filter(item => item.assetId && !clips.has(item.assetId));
     if (bindings.length && !window.confirm("切换角色后将清除该角色不可用的视频绑定。继续切换？")) {
-      select.value = draft.roleVersionId;
+      select.value = draft.roleId;
       return;
     }
     for (const item of bindings) {
       item.assetId = "";
       if (item.mode === "clip" || (item.mode === "fixed" && !item.speech && !item.action)) item.enabled = false;
     }
-    draft.roleVersionId = select.value;
+    draft.roleId = select.value;
     dirty = true;
     render();
   }
@@ -330,7 +325,9 @@
     try {
       const asset = await importAsset(file, kind);
       if (draft !== editing) return;
-      commit({ ...data, assets: [...data.assets, asset] });
+      if (kind === "image" && editing.recordId) asset.roleIds = [editing.recordId];
+      if (editing.recordId) commit({ ...data, assets: [...data.assets, asset] });
+      else editing.pendingAssets.push(asset);
       window.speechSynthesis?.cancel();
       if (kind === "image") {
         editing.referenceId = asset.id;
@@ -347,49 +344,76 @@
     }
   }
 
-  async function addLibraryVideo(file) {
-    const roleId = libraryRoleId;
-    if (!roleId || libraryUpload) return;
-    libraryUpload = true;
-    render();
-    try {
-      const asset = await importAsset(file, "video");
-      commit({ ...data, assets: [...data.assets, { ...asset, roleIds: [roleId] }] });
-      notice("视频已加入角色素材库");
-    } catch (error) { notice(error.message); }
-    finally {
-      libraryUpload = false;
-      if (route[0] === "library") render();
-    }
-  }
-
   async function previewVideo(id) {
     const asset = data.assets.find(item => item.id === id && item.kind === "video");
     if (!asset) throw new Error("请先选择视频");
     const src = await assetUrl(asset);
-    openModal(asset.name, `<video class="asset-preview" src="${h(src)}" controls autoplay playsinline></video>`);
+    openModal(asset.name, `<video class="asset-preview" src="${h(src)}" controls autoplay playsinline></video>
+      <p class="hint spaced">${h(asset.description || "待补充视频描述")}</p>`);
+  }
+
+  function assetUsers(id) {
+    const roleIds = new Set(data.roles.filter(role => roleReferenceId(role) === id).map(role => role.id));
+    for (const program of data.programs) {
+      if (programVideoIds(program).has(id)) roleIds.add(program.roleId);
+    }
+    const active = runtime.active && runtime.session;
+    if (active && (active.appearanceId === id || programVideoIds(active.program).has(id))) roleIds.add(active.program.roleId || active.role.id);
+    return roleIds;
+  }
+
+  function editAsset(kind, asset) {
+    const roleIds = asset?.roleIds ?? (getRole(data, libraryRoleId) ? [libraryRoleId] : []);
+    openModal(asset ? "编辑素材" : kind === "video" ? "上传视频" : "上传图片",
+      `<form class="stack" id="asset-form" data-kind="${kind}" data-id="${h(asset?.id)}">
+        ${asset ? `<label class="field-label">素材名称<input name="asset-name" value="${h(asset.name)}" required maxlength="150"></label>`
+          : `<label class="field-label">选择文件<input type="file" name="file" accept="${kind === "video" ? "video/mp4" : "image/jpeg,image/png"}" required></label>`}
+        ${kind === "video" ? `<div><label class="field-label" for="asset-description">视频描述（必填）</label>
+          <textarea id="asset-description" name="description" maxlength="500" rows="4" required placeholder="写明视频里播了什么，例如：嘉欣站起身跳了一段舞，结尾挥手致意。">${h(asset?.description)}</textarea></div>
+          <p class="hint">视频完整播完后，主播会用这段描述承接话题或回应观众。</p>` : ""}
+        <fieldset class="role-bindings"><legend>适用角色</legend>
+          <p class="hint">可多选。未选择角色时为公共素材。</p>
+          ${data.roles.map(role => `<label class="check-control"><input type="checkbox" name="role" value="${h(role.id)}"${roleIds.includes(role.id) ? " checked" : ""}>${h(role.name)}</label>`).join("")}
+        </fieldset>
+        <div class="buttons">${btn("取消", "close-modal")}<button class="primary" type="submit">${asset ? "保存素材" : "上传并保存"}</button></div>
+      </form>`);
+  }
+
+  async function saveLibraryAsset(form) {
+    const fields = new FormData(form);
+    const { kind, id } = form.dataset;
+    const existing = data.assets.find(asset => asset.id === id);
+    const roleIds = fields.getAll("role").filter(roleId => getRole(data, roleId));
+    if (existing && [...assetUsers(id)].some(roleId => !availableToRole({ roleIds }, roleId))) {
+      throw new Error("素材正被角色、节目或当前场次引用，请保留这些角色的使用范围");
+    }
+    const description = fields.get("description")?.trim();
+    if (kind === "video" && !description) throw new Error("请填写视频描述");
+    const name = fields.get("asset-name")?.trim();
+    if (existing && !name) throw new Error("请填写素材名称");
+    const asset = existing ? { ...existing, name } : await importAsset(fields.get("file"), kind);
+    Object.assign(asset, { roleIds }, kind === "video" ? { description } : {});
+    const assets = existing ? data.assets.map(item => item.id === id ? asset : item) : [...data.assets, asset];
+    commit({ ...data, assets });
+    if (modal.contains(form)) closeModal();
+    if (route[0] === "library") render();
+    notice(existing ? "素材已保存" : "素材已上传");
   }
 
   async function libraryAction(action, id) {
-    if (action === "library-upload") document.getElementById("library-video").click();
-    if (action === "library-preview") await previewVideo(id);
-    if (action === "assign-video") {
-      openModal("选择所属角色", `<div class="stack">${data.roles.map(item =>
-        btn(h(item.versions.at(-1).name), "apply-video-role", { id: item.id })).join("")}</div>`);
-      modal.dataset.assignVideo = id;
+    const asset = data.assets.find(item => item.id === id);
+    if (action === "library-upload") {
+      libraryKind = id;
+      editAsset(id);
     }
-    if (action === "apply-video-role") {
-      const asset = data.assets.find(item => item.id === modal.dataset.assignVideo);
-      if (!asset || asset.roleIds?.length) return;
-      commit({ ...data, assets: data.assets.map(item => item.id === asset.id ? { ...item, roleIds: [id] } : item) });
-      closeModal();
-      go(`#library/${encodeURIComponent(id)}`);
+    if (action === "library-preview" && asset) {
+      if (asset.kind === "video") await previewVideo(id);
+      else openModal(asset.name, `<img class="asset-preview" src="${h(await assetUrl(asset))}" alt="${h(asset.name)}">`);
     }
-    if (action === "remove-video") {
-      const active = runtime.active ? runtime.session.program : null;
-      if (data.programs.some(program => programVideoIds(program).has(id)) || (active && programVideoIds(active).has(id)))
-        throw new Error("节目或活动场次正在使用这个视频，请先解除绑定");
-      if (!window.confirm("从素材库移除这个视频？")) return;
+    if (action === "library-edit" && asset) editAsset(asset.kind, asset);
+    if (action === "library-remove" && asset) {
+      if (assetUsers(id).size) throw new Error("角色、节目或当前场次正在使用此素材，请先解除引用");
+      if (!window.confirm(`从素材库移除「${asset.name}」？`)) return;
       commit({ ...data, assets: data.assets.filter(item => item.id !== id) });
       render();
     }
@@ -397,26 +421,25 @@
 
   function saveRole() {
     if (draft.recordId && !dirty) return notice("角色已保存");
-    const { name, persona, voice, customVoiceId, referenceId } = draft;
+    const { name, persona, voice, customVoiceId, referenceId, pendingAssets } = draft;
     if (!name.trim()) throw new Error("请输入角色名称");
     if (!persona.trim()) throw new Error("请填写人设");
-    if (!voices.some(item => item.id === voice) && !data.assets.some(item => item.id === voice && item.kind === "audio"))
+    const assets = [...data.assets, ...pendingAssets];
+    if (!voices.some(item => item.id === voice) && !assets.some(item => item.id === voice && item.kind === "audio"))
       throw new Error("请选择音色");
-    if (!data.assets.some(item => item.id === referenceId && item.kind === "image")) throw new Error("请上传一张直播参考图");
-    const recordId = draft.recordId || makeId();
-    const current = data.roles.find(record => record.id === recordId);
-    const version = { id: makeId(), number: (current?.versions.length ?? 0) + 1, name: name.trim(),
-      persona: persona.trim(), voice, customVoiceId, referenceId };
-    const next = clone(data);
-    if (current) next.roles.find(record => record.id === recordId).versions.push(version);
-    else next.roles.unshift({ id: recordId, versions: [version] });
-    commit(next);
-    draft.recordId = recordId;
+    if (!assets.some(item => item.id === referenceId && item.kind === "image")) throw new Error("请上传或选择一张直播参考图");
+    const id = draft.recordId || makeId();
+    const role = { id, name: name.trim(), persona: persona.trim(), voice, customVoiceId, referenceId };
+    const roles = draft.recordId ? data.roles.map(item => item.id === id ? role : item) : [role, ...data.roles];
+    for (const asset of pendingAssets) if (asset.kind === "image") asset.roleIds = [id];
+    commit({ ...data, roles, assets });
+    draft.pendingAssets = [];
+    draft.recordId = id;
     dirty = false;
-    history.replaceState(null, "", `#role/${encodeURIComponent(recordId)}`);
-    route = ["role", recordId];
+    history.replaceState(null, "", `#role/${encodeURIComponent(id)}`);
+    route = ["role", id];
     render();
-    notice(`已保存 · 版本 ${version.number}`);
+    notice("角色已保存");
   }
 
   function saveProgram() {
@@ -425,8 +448,8 @@
       return draft;
     }
     if (!draft.name.trim()) throw new Error("请输入节目名称");
-    if (!getRole(data, draft.roleVersionId)) throw new Error("请选择可用的直播角色");
-    const videos = roleVideos(data, draft.roleVersionId);
+    if (!getRole(data, draft.roleId)) throw new Error("请选择可用的直播角色");
+    const videos = roleVideos(data, draft.roleId);
     if (!draft.segments.length) throw new Error("请添加至少一个段落");
     if (draft.menus.some(menu => !menu.name.trim())) throw new Error("请填写礼物节目单名称");
     for (const [index, segment] of draft.segments.entries()) {
@@ -468,8 +491,7 @@
   }
 
   function openModal(titleText, body, footer = "", mode = "") {
-    modalMode = mode;
-    modal.classList.toggle("wide-dialog", ["persona", "role-history"].includes(mode));
+    modal.classList.toggle("wide-dialog", mode === "persona");
     modal.innerHTML = `<div class="panel-header between"><h2>${h(titleText)}</h2>${btn("关闭", "close-modal", { cls: "ghost small" })}</div>
       <div class="modal-body">${body}<p class="error modal-error" role="alert" hidden></p></div>
       ${footer ? `<div class="buttons dialog-footer">${footer}</div>` : ""}`;
@@ -477,20 +499,12 @@
   }
 
   function closeModal() {
-    modalMode = "";
     if (modal.open) modal.close();
     modal.replaceChildren();
   }
   modal.addEventListener("close", () => {
     if (!modal.open) closeModal();
   });
-
-  function showHistory(record, id) {
-    historyRecord = record;
-    const version = record.versions.find(item => item.id === id) ?? record.versions.at(-1);
-    openModal("角色版本记录", roleHistory(record, version, data.assets), btn("关闭记录", "close-modal"), "role-history");
-    hydrateImages(modal);
-  }
 
   function showAccount(mode) {
     const register = mode === "register";
@@ -521,7 +535,7 @@
   function showRule(list, index, scope) {
     const rule = list[index] ?? newRule(scope === "menu" ? "gift" : "comment", scope === "menu" ? "fixed" : "model");
     editingRule = { list, index, rule, scope };
-    openModal(scope === "menu" ? "编辑节目项" : "编辑互动触发", ruleEditor(rule, scope, roleVideos(data, draft.roleVersionId)),
+    openModal(scope === "menu" ? "编辑节目项" : "编辑互动触发", ruleEditor(rule, scope, roleVideos(data, draft.roleId)),
       btn("取消", "close-modal") + btn("应用规则", "apply-rule", { cls: "primary" }), "rule");
     refreshRuleFields();
   }
@@ -585,27 +599,31 @@
     render();
   }
 
-  function interactionPresets(versionId, programId) {
-    const role = data.roles.find(item => item.versions.some(version => version.id === versionId));
+  function interactionPresets(roleId, programId) {
+    const role = getRole(data, roleId);
     const history = (data.interactionHistory ?? []).filter(item => item.roleId === role?.id);
-    const previous = data.programs.filter(program => program.id !== programId &&
-      role?.versions.some(version => version.id === program.roleVersionId));
+    const previous = data.programs.filter(program => program.id !== programId && program.roleId === role?.id);
     return { role, history, previous };
   }
 
+  function policyLabel(interaction, programName) {
+    return interaction.name?.trim() || `${programName} · 互动策略`;
+  }
+
   function historyLabel(item) {
-    return item.usedAt ? `${item.name} · ${new Date(item.usedAt).toLocaleString("zh-CN", {
-      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
-    })}` : item.name;
+    const date = item.usedAt ? new Date(item.usedAt).toLocaleString("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+    }) : "";
+    return [policyLabel(item.interaction, item.name), item.interaction.name?.trim() ? item.name : "", date].filter(Boolean).join(" · ");
   }
 
   function showInteractionPresets() {
-    const { role, history, previous } = interactionPresets(draft.roleVersionId, draft.id);
+    const { role, history, previous } = interactionPresets(draft.roleId, draft.id);
     openModal("复用互动规则", `<div class="stack">
       ${btn("使用内置默认", "apply-interaction-preset", { id: "default" })}
-      <p class="hint">${role ? `同一角色 · ${h(role.versions.at(-1).name)}` : "选择直播角色后可查看该角色以往节目的规则。"} </p>
-      ${history.map(item => btn(`${h(historyLabel(item))} · 已使用`, "apply-interaction-preset", { id: item.id })).join("")}
-      ${previous.map(program => btn(`${h(program.name)} · ${program.interaction.rules.length} 条规则`, "apply-interaction-preset", { id: program.id })).join("")
+      <p class="hint">${role ? `同一角色 · ${h(role.name)}` : "选择直播角色后可查看该角色以往节目的规则。"}</p>
+      ${history.map(item => btn(h(historyLabel(item)), "apply-interaction-preset", { id: item.id })).join("")}
+      ${previous.map(program => btn(`${h(policyLabel(program.interaction, program.name))} · ${program.interaction.rules.length} 条规则`, "apply-interaction-preset", { id: program.id })).join("")
         || (role && !history.length ? '<p class="hint">该角色暂无可复用记录。</p>' : "")}
     </div>`, btn("取消", "close-modal"));
   }
@@ -617,15 +635,13 @@
   }
 
   function rememberInteraction(s) {
-    if (s.mode !== "formal") return;
-    const { role } = interactionPresets(s.role.id, s.program.id);
-    if (!role) return;
+    const roleId = s.program.roleId;
     const history = data.interactionHistory ?? [];
     const interaction = clone(s.program.interaction);
     const ruleContent = policy => JSON.stringify(policy, (key, value) => key === "id" ? undefined : value);
     const content = ruleContent(interaction);
-    const equivalent = history.find(item => item.roleId === role.id && ruleContent(item.interaction) === content);
-    const recent = { id: equivalent?.id ?? makeId(), roleId: role.id, name: s.program.name, usedAt: Date.now(), interaction };
+    const equivalent = history.find(item => item.roleId === roleId && item.name === s.program.name && ruleContent(item.interaction) === content);
+    const recent = { id: equivalent?.id ?? makeId(), roleId, name: s.program.name, usedAt: Date.now(), interaction };
     commit({ ...data, interactionHistory: [recent, ...history.filter(item => item !== equivalent)].slice(0, 50) });
   }
 
@@ -640,12 +656,13 @@
     const s = runtime.session;
     if (!s || s.phase === "ended") return {};
     const segment = runtime.segment;
+    const assets = s.assets ?? data.assets;
     const playingVideo = ["running", "awaiting_stop"].includes(s.phase) && segment?.type !== "live";
-    if (s.task?.assetId) return { type: "video", asset: data.assets.find(asset => asset.id === s.task.assetId),
+    if (s.task?.assetId) return { type: "video", asset: assets.find(asset => asset.id === s.task.assetId),
       visit: s.task.id, elapsed: (Date.now() - s.task.startedAt) / 1000 };
     return {
       type: playingVideo ? segment.type : "live",
-      asset: data.assets.find(asset => asset.id === (playingVideo ? segment.assetId : s.appearanceId)),
+      asset: assets.find(asset => asset.id === (playingVideo ? segment.assetId : s.appearanceId)),
       visit: s.visit,
       elapsed: runtime.elapsed,
       finished: s.clipEnded,
@@ -658,7 +675,7 @@
   }
 
   const sendStage = account ? connectStage(channelName, () => popup, message => {
-    if (message?.from !== "stage") return;
+    if (message?.from !== "stage" || !runtime.active) return;
     if (message.type === "ready") {
       runtime.check("source", true);
       publishStage();
@@ -688,131 +705,89 @@
 
   function directorAppearance() {
     const program = data.programs.find(item => item.id === route[1]);
-    if (!program) return null;
-    const session = runtime.session;
-    if (session?.program.id === program.id && runtime.active) return session.phase === "ready" ? session : null;
-    const role = getRole(data, program.roleVersionId);
+    const role = getRole(data, program?.roleId);
     if (!role) return null;
     const pending = pendingLooks.get(program.id);
-    return { program, role, appearanceId: pending?.version === role.id ? pending.assetId : roleReferenceId(role) };
+    const image = data.assets.find(asset => asset.id === pending && availableToRole(asset, role.id));
+    return { program, role, appearanceId: image?.id ?? roleReferenceId(role) };
   }
 
   function appearanceBusy(programId) {
     return appearanceUpload?.program.id === programId;
   }
 
-  function showAppearance(s, inDirector = false) {
-    const record = getRoleRecord(data, s.role.id);
-    const defaultReference = roleReferenceId(s.role);
-    const previousLooks = new Set(record?.versions.map(roleReferenceId));
-    const history = data.assets.filter(asset => asset.id !== defaultReference &&
-      (previousLooks.has(asset.id) || (record && asset.roleAppearance === record.id)));
-    const asset = data.assets.find(item => item.id === s.appearanceId);
-    const isUploading = appearanceBusy(s.program.id);
-    const selectId = inDirector ? "director-appearance" : "session-appearance";
-    const fileId = inDirector ? "director-appearance-file" : "appearance-file";
+  function lookCards(images, currentId, defaultId, action, disabled = false) {
+    if (!images.length) return "";
+    return `<div class="look-grid">${images.map(asset => `<button type="button" class="look-card"
+      data-action="${action}" data-id="${h(asset.id)}" aria-pressed="${asset.id === currentId}"${disabled ? " disabled" : ""}>
+      <img data-asset="${h(asset.id)}" alt="">
+      <span>${asset.id === defaultId ? "角色默认参考图" : h(asset.name)}</span>
+      ${asset.id === currentId ? pill("已选择", "good") : ""}
+    </button>`).join("")}</div>`;
+  }
+
+  function showAppearance(s) {
+    const defaultId = roleReferenceId(s.role);
+    const images = data.assets.filter(asset => asset.kind === "image" && availableToRole(asset, s.role.id));
+    const ordered = [...images.filter(asset => asset.id === defaultId), ...images.filter(asset => asset.id !== defaultId).reverse()];
+    const uploading = appearanceBusy(s.program.id);
     return `<section class="check-section">
-      <h3>本场形象</h3>
-      <div class="appearance-choice">
-        ${asset ? `<img data-asset="${h(asset.id)}" alt="当前场次形象">` : ""}
-        <div class="stack"><label class="field-label" for="${selectId}">形象来源</label>
-        <select id="${selectId}"${isUploading ? " disabled" : ""}>
-          <option value="${h(defaultReference)}">角色默认参考图</option>
-          ${history.slice().reverse().map(item => `<option value="${h(item.id)}"${s.appearanceId === item.id ? " selected" : ""}>${h(item.name)}</option>`).join("")}
-        </select>
-        <div class="buttons">${btn(isUploading ? "正在读取图片…" : "上传本场妆造", "pick-appearance", { id: fileId, cls: "small", disabled: isUploading })}</div>
-        <input id="${fileId}" type="file" accept="image/jpeg,image/png" hidden>
-        <p class="hint">9:16 JPG / PNG · 应用于当前场次，并留存到该角色的妆造记录。</p></div>
-      </div>
+      <div class="between"><h2>本场形象</h2>${btn(uploading ? "正在读取图片…" : "上传本场妆造", "pick-appearance", { cls: "small", disabled: uploading })}</div>
+      <input id="director-appearance-file" type="file" accept="image/jpeg,image/png" hidden>
+      <p class="hint">选择该角色或公共素材中的图片。上传 9:16 妆造会自动加入该角色的素材库。</p>
+      ${lookCards(ordered, s.appearanceId, defaultId, "use-appearance", uploading) || '<p class="empty">暂无可用图片，请先上传。</p>'}
     </section>`;
+  }
+
+  function sessionPolicy(s) {
+    return interactionPreset(pendingStrategies.get(s.program.id)) ?? s.program.interaction;
+  }
+
+  function strategyDetail(s) {
+    const rules = sessionPolicy(s).rules.filter(rule => rule.enabled);
+    const types = [...new Set(rules.map(rule => globalThis.PersonaFlowMvp.eventTypes[rule.type]))].join("、");
+    return rules.length ? `${rules.length} 条已启用 · ${h(types)}` : "没有启用的全局规则";
   }
 
   function showSessionInteraction(s) {
     const { history, previous } = interactionPresets(s.role.id, s.program.id);
-    const option = (id, name) => `<option value="${h(id)}"${id === s.interactionSource ? " selected" : ""}>${h(name)}</option>`;
-    return `<div class="check-section">
-      <label class="field-label" for="session-interaction">本场互动规则</label>
+    const chosen = pendingStrategies.get(s.program.id) ?? "program";
+    const option = (id, name) => `<option value="${h(id)}"${id === chosen ? " selected" : ""}>${h(name)}</option>`;
+    return `<section class="check-section strategy-choice">
+      <label class="field-label" for="session-interaction">本场互动策略</label>
       <select id="session-interaction">
-        ${option("program", "沿用节目配置")}${option("default", "使用内置默认")}
-        ${history.length ? `<optgroup label="该角色用过的规则">${history.map(item => option(item.id, historyLabel(item))).join("")}</optgroup>` : ""}
-        ${previous.length ? `<optgroup label="该角色已保存的节目">${previous.map(item => option(item.id, item.name)).join("")}</optgroup>` : ""}
+        ${option("program", `${policyLabel(s.program.interaction, s.program.name)}（当前节目）`)}
+        ${option("default", "内置默认策略")}
+        ${history.length ? `<optgroup label="该角色使用记录">${history.map(item => option(item.id, historyLabel(item))).join("")}</optgroup>` : ""}
+        ${previous.length ? `<optgroup label="该角色的其他节目">${previous.map(item => option(item.id, policyLabel(item.interaction, item.name))).join("")}</optgroup>` : ""}
       </select>
-      <p class="hint">节目单仍按各段落的挂载执行。</p>
-    </div>`;
+      <p class="hint" id="strategy-detail">${strategyDetail(s)}</p><p class="hint">段落节目单按节目编排执行。</p>
+    </section>`;
   }
 
   function updateAppearance(s, assetId) {
-    if (!s || !assetId) return;
-    if (s.id) {
-      if (runtime.session === s) runtime.setAppearance(assetId);
-    } else {
-      pendingLooks.set(s.program.id, { version: s.role.id, assetId });
-      if (route[0] === "director") drawDirector();
+    if (!s || !assetId || appearanceBusy(s.program.id)) return;
+    pendingLooks.set(s.program.id, assetId);
+    if (route[0] === "director") {
+      drawDirector();
+      view.querySelector(`[data-action="use-appearance"][aria-pressed="true"]`)?.focus();
     }
   }
 
   async function uploadAppearance(file, s) {
     if (!file || !s || appearanceUpload) return;
     appearanceUpload = s;
-    if (modalMode === "preflight") showPreflight();
     drawDirector();
-    let failure;
     try {
       const asset = await importAsset(file, "image");
-      asset.roleAppearance = getRoleRecord(data, s.role.id).id;
+      asset.roleIds = [s.role.id];
       commit({ ...data, assets: [...data.assets, asset] });
-      updateAppearance(s, asset.id);
-    } catch (error) { failure = error.message; }
+      pendingLooks.set(s.program.id, asset.id);
+    } catch (error) { notice(error.message); }
     finally {
       appearanceUpload = undefined;
-      if (modalMode === "preflight") showPreflight();
       if (route[0] === "director") drawDirector();
     }
-    if (failure) notice(failure);
-  }
-
-  const canStart = () => runtime.canStart && !appearanceBusy(runtime.session.program.id);
-
-  function showPreflight() {
-    if (!runtime.active) return;
-    const s = runtime.session;
-    const { checks } = s;
-    const row = (label, control) => `<div class="between check-row"><span>${label}</span>${control}</div>`;
-    const confirm = (id, label, disabled = false) =>
-      btn(checks[id] ? "已确认 · 撤销" : label, "toggle-check", { id, cls: "small", disabled });
-    const local = row("节目与素材", pill("形象与节目已锁定", "good")) +
-      row("节目窗口 · 9:16", checks.source ? pill("已就绪", "good") : btn("打开节目窗口", "open-stage", { cls: "small" }));
-    const setup = s.phase === "ready" ? showAppearance(s) + showSessionInteraction(s) : "";
-    if (s.mode === "rehearsal") {
-      openModal("播前检查", setup + local, btn("关闭检查", "close-modal"), "preflight");
-      hydrateImages(modal);
-      return;
-    }
-
-    const capture = row("直播伴侣采集预览", confirm("audio", "确认预览有画有声", !checks.source));
-    const online = checks.live
-      ? row("抖音观众端画面与声音", confirm("audience", "确认观众端音画", !checks.source || !checks.audio)) +
-        row("本场直播互动接收", runtime.needsInteraction
-          ? confirm("interaction", "确认互动接收") : pill("本场未启用互动"))
-      : row("观众端音画与本场互动", pill("待直播伴侣开播", "pending"));
-    const liveButton = s.phase === "ready" ? btn(checks.live ? "撤销开播确认" : "模拟已在伴侣开播", "toggle-check",
-      { id: "live", cls: "small", disabled: !checks.live && (!runtime.canMarkLive || appearanceBusy(s.program.id)) }) : "";
-    openModal("正式场次准备", `
-      <p class="hint">演示中，开播和核验由按钮模拟。</p>
-      ${setup}
-      <section class="check-section">
-        <h3>播前检查</h3>
-        ${local}${capture}
-        <p class="hint">在直播伴侣预览节目窗口和声音。采集就绪后，在直播伴侣开播，保持节目窗口的预备画面。</p>
-      </section>
-      <section class="check-section">
-        <div class="between"><h3>开播后核验</h3>${liveButton}</div>
-        ${online}
-        ${checks.live ? '<p class="hint">进入本场抖音直播间核对音画，并验证启用的互动事件能进入导播台。</p>' : ""}
-      </section>`,
-      btn("关闭检查", "close-modal") +
-        (s.phase === "ready" ? btn("开始节目", "start", { cls: "primary", disabled: !canStart() }) : ""), "preflight");
-    hydrateImages(modal);
   }
 
   function drawProgress() {
@@ -842,7 +817,7 @@
         <div><small class="code-time">${h(eventTime)} </small><strong>${h(event.viewer)}</strong></div>
         <p>${label}</p>
       </article>`;
-    }).join("") || '<p class="empty">暂无互动，可使用下方工具发送测试消息。</p>');
+    }).join("") || '<p class="empty">等待接收直播间互动。</p>');
     document.querySelectorAll('[data-action="filter"]').forEach(button =>
       button.setAttribute("aria-pressed", String(button.dataset.id === filter)));
   }
@@ -851,40 +826,59 @@
     if (!surface || !document.getElementById("session-summary")) return;
     const s = runtime.session;
     const current = s?.program.id === route[1] ? s : null;
-    const setup = document.getElementById("director-setup");
-    const appearance = directorAppearance();
-    setup.innerHTML = appearance ? `<div class="panel panel-body spaced director-appearance">${showAppearance(appearance, true)}</div>` : "";
-    hydrateImages(setup);
-    if (!current) {
-      setContent("session-summary", pill("待创建场次"));
-      setContent("progress", '<p class="muted spaced">先设置本场形象，再选择彩排或正式场次。</p>');
-      setContent("director-controls", btn("进入彩排", "prepare-rehearsal", { cls: "primary", disabled: appearanceBusy(route[1]) }) +
-        btn("准备正式场次", "prepare-formal", { disabled: appearanceBusy(route[1]) }));
-      setContent("preview-caption", "准备好场次后显示角色画面。");
-      setContent("events", '<p class="empty">创建场次后可使用测试互动。</p>');
+    const phase = current?.phase;
+    const step = !current || phase === "ended" ? 0 : phase === "ready" ? 1 : 2;
+    setContent("live-steps", ["配置本场", "连接直播伴侣", "导播与收播"].map((label, index) =>
+      `<li${index === step ? ' aria-current="step"' : ""}${index < step ? ' class="passed"' : ""}><span>${index + 1}</span>${label}</li>`).join(""));
+    const monitor = document.getElementById("director-monitor");
+    monitor.hidden = step === 0;
+    monitor.classList.toggle("capture", step === 1);
+    document.getElementById("interaction-monitor").hidden = step !== 2;
+    if (step === 0) {
+      const appearance = directorAppearance();
+      const busy = appearanceBusy(route[1]);
+      title("准备开播", "programs", `<a class="button" href="#program/${h(route[1])}">节目编排</a>`);
+      setContent("session-summary", (phase === "ended" ? pill("上一场已结束", "good") : "") +
+        (appearance ? pill(`角色 · ${appearance.role.name}`) : ""));
+      setContent("director-setup", appearance ? `<div class="panel panel-body launch-setup">
+        ${showAppearance(appearance)}${showSessionInteraction(appearance)}
+        <div class="buttons spaced">${btn("正式开播 · 打开节目窗口", "prepare-formal", { cls: "primary", disabled: busy || !appearance.appearanceId })}</div>
+        <p class="hint">生成独立节目画面。抖音开播在直播伴侣完成。</p>
+      </div>` : '<p class="empty">请先在节目编排中选择有效的直播角色。</p>');
+      hydrateImages(document.getElementById("director-setup"));
       surface.show();
       return;
     }
-
+    setContent("director-setup", "");
     const segment = runtime.segment;
-    const phases = { ready: "准备中", running: "节目运行中", awaiting_stop: "待收播", ended: "已结束" };
+    const phases = { ready: "准备采集", running: "节目运行中", awaiting_stop: "待收播" };
     const running = s.phase === "running";
-    const checkButton = btn(s.mode === "formal" && s.checks.live ? "开播后核验" : "播前检查", "preflight");
-    const topActions = s.phase === "ended"
-      ? `<a class="button" href="#program/${h(route[1])}">节目编排</a>`
-      : checkButton + btn("打开节目窗口", "open-stage") + btn("结束场次", "end", { cls: "danger" });
-    title("导播台", "programs", topActions);
-    setContent("session-summary",
-      pill(`角色 · ${s.role.name}`) + pill(s.mode === "formal" ? "模拟正式场次" : "本地彩排", "purple") +
+    const stageButton = btn("打开节目窗口", "open-stage");
+    const topActions = stageButton + (step === 1
+      ? btn("返回配置", "return-setup") : btn("结束场次", "end", { cls: "danger" }));
+    title(step === 1 ? "连接直播伴侣" : "导播台", "programs", topActions);
+    setContent("session-summary", pill(`角色 · ${s.role.name}`) +
       pill(phases[s.phase], running ? "good" : "") +
-      (s.mode === "formal" && s.phase !== "ended" ? pill(s.checks.live ? "模拟已开播" : "待伴侣开播", s.checks.live ? "good" : "pending") : "") +
       pill(s.checks.source ? "窗口已连接" : "窗口待连接", s.checks.source ? "good" : "pending"));
     surface.show(stageSnapshot());
-    setContent("source-badge", pill(s.task?.assetId ? "互动节目" : running ? segmentLabels[segment.type] : s.phase === "ended" ? "已关闭" : "待机"));
+    setContent("source-badge", pill(s.task?.assetId ? "互动节目" : running ? segmentLabels[segment.type] : "节目预备画面"));
     setContent("preview-caption", s.task ?
       `<div class="stack">${s.task.speech ? `<small>台词　${h(s.task.speech)}</small>` : ""}${s.task.action ? `<small>动作　${h(s.task.action)}</small>` : ""}</div>` :
-      `<small>${h(segment?.name || "等待节目")}${s.clipEnded && s.phase === "running" ? " · 已播完，等待切换" : ""}</small>`);
+      `<small>${h(segment?.name || "等待节目")}${s.clipEnded && running ? " · 已播完，等待切换" : ""}</small>`);
     setContent("advance-badge", pill(running ? (s.automatic ? "自动推进" : "手动推进") : phases[s.phase], running ? "good" : ""));
+    setContent("control-title", step === 1 ? "采集与开播" : "播出进度");
+    if (step === 1) {
+      setContent("progress", `<h2>将节目窗口添加到直播伴侣</h2>
+        <ol class="capture-instructions"><li>在节目窗口点击「开启节目声音」，回到这里试听。</li>
+        <li>在抖音直播伴侣采集该窗口和音频，预览确认画面、声音和排版。</li>
+        <li>在直播伴侣开播后，回到这里开始节目。</li></ol>
+        <label class="check-control"><input type="checkbox" id="capture-ready"${s.checks.audio ? " checked" : ""}${s.checks.source ? "" : " disabled"}>已确认直播伴侣有画有声</label>
+        ${account.demo ? '<p class="hint spaced">演示时可在本页模拟确认，开场展示示例互动。</p>' : ""}`);
+      setContent("director-controls", btn("试听节目声音", "check-sound", { disabled: !s.checks.source }) +
+        btn("已在直播伴侣开播，开始节目", "start", { cls: "primary", disabled: !runtime.canStart }));
+      setContent("run-segments", "");
+      return;
+    }
     setContent("progress", running ? `<h2>${h(segment.name)}</h2>
       <div class="between"><small class="code-time"><span id="elapsed">00:00</span> / ${clock(segment.seconds)}</small><small>实际 / 计划</small></div>
       <div class="time-track" aria-hidden="true"><i id="progress-bar"></i></div>
@@ -892,22 +886,10 @@
       ${segment.type === "live" && segment.scriptMode !== "topic" ? `<p class="hint">${Math.min(s.cursor, runtime.cues.length)} / ${runtime.cues.length} 条已完成</p>` : ""}
       ${s.topic ? `<p class="hint">当前话题 · ${h(s.topic)}</p>` : ""}
       ${s.attention ? `<p class="error">${h(s.attention)}</p>` : ""}
-    ` : `<p class="muted spaced">${s.phase === "ready"
-      ? (s.mode === "formal" ? "直播伴侣开播并完成核验后，开始节目。" : "节目窗口就绪后开始彩排。")
-      : s.phase === "awaiting_stop" ? "时间轴已播完，可以结束场次。" : "本场已结束。"}</p>`);
-    let controls = "";
-    if (running) {
-      controls = btn(s.automatic ? "暂停推进" : "恢复自动", "advance") +
-        btn("下一段", "next", { disabled: s.index >= s.program.segments.length - 1 }) +
-        (s.attention ? btn("重试本段", "retry-segment") : "");
-    } else if (s.phase === "ready") {
-      controls = btn("开始节目", "start", { cls: "primary", disabled: !canStart() }) + checkButton;
-    } else if (s.phase === "awaiting_stop") {
-      controls = btn("结束场次", "end", { cls: "danger" });
-    } else {
-      controls = btn("再次彩排", "prepare-rehearsal", { cls: "primary", disabled: appearanceBusy(route[1]) }) +
-        btn("准备正式场次", "prepare-formal", { disabled: appearanceBusy(route[1]) });
-    }
+    ` : '<p class="muted spaced">时间轴已播完。请在直播伴侣收播，再结束场次。</p>');
+    const controls = running ? btn(s.automatic ? "暂停推进" : "恢复自动", "advance") +
+      btn("下一段", "next", { disabled: s.index >= s.program.segments.length - 1 }) +
+      (s.attention ? btn("重试本段", "retry-segment") : "") : "";
     setContent("director-controls", controls);
     setContent("run-segments", running ? s.program.segments.map((item, index) =>
       `<button type="button" class="segment-row run-row${index === selectedTarget ? " selected" : ""}"
@@ -915,23 +897,30 @@
         <strong>${h(item.name)}</strong>${pill(index === s.index ? "正在播" : index === s.index + 1 ? "下一段" : index < s.index ? "已过" : "待播", index === s.index ? "good" : "")}
       </button>`).join("") +
       btn("跳转到选中段落", "jump", { disabled: s.index === selectedTarget }) : "");
-    document.querySelector("#test-event").hidden = s.phase === "ended";
     const enabled = runtime.interactionEnabled();
     const accepts = enabled && runtime.canRespond();
-    setContent("response-control", enabled && running ? btn(s.autoReplies ? "暂停自主回应" : "恢复自主回应",
-      "auto-response", { cls: "small", disabled: !accepts }) : "");
+    setContent("response-control", (account.demo ? pill("示例事件") : "") + (enabled && running ? btn(s.autoReplies ? "暂停自主回应" : "恢复自主回应",
+      "auto-response", { cls: "small", disabled: !accepts }) : ""));
     drawEvents();
     drawProgress();
   }
 
-  function prepare(mode) {
-    const program = data.programs.find(item => item.id === route[1]);
-    const role = getRole(data, program?.roleVersionId);
-    if (!program || !role) throw new Error("请先保存有效的角色与节目");
+  function prepare() {
+    const setup = directorAppearance();
+    if (!setup) throw new Error("请先保存有效的角色与节目");
+    const { program, role, appearanceId } = setup;
     if (appearanceBusy(program.id)) throw new Error("请等待本场形象上传完成");
-    if (!runtime.prepare(program, role, data.assets, mode, directorAppearance()?.appearanceId)) throw new Error("已有活动场次，请先结束该场");
-    pendingLooks.delete(program.id);
-    showPreflight();
+    const videos = roleVideos(data, role.id);
+    const clips = [...programVideoIds(program)].map(id => videos.find(asset => asset.id === id));
+    if (clips.includes(undefined)) throw new Error("节目使用了不可用的视频，请在节目编排中重新选择");
+    const missing = clips.find(asset => !asset.description?.trim());
+    if (missing) throw new Error(`请在素材库补充「${missing.name}」的视频描述`);
+    const appearance = data.assets.find(asset => asset.id === appearanceId && asset.kind === "image");
+    if (!appearance) throw new Error("请选择有效的本场形象");
+    if (!runtime.prepare({ ...program, interaction: sessionPolicy(setup) }, role, [...clips, appearance], appearanceId)) {
+      throw new Error("已有活动场次，请先结束该场");
+    }
+    openStage();
   }
 
   function transition(index) {
@@ -946,7 +935,18 @@
     drawDirector();
   }
 
-  async function roleAction(action) {
+  async function roleAction(action, id) {
+    if (action === "pick-library-image") {
+      const images = data.assets.filter(asset => asset.kind === "image" && availableToRole(asset, draft.recordId));
+      openModal("选择直播参考图", lookCards(images, draft.referenceId, "", "use-role-image") || '<p class="hint">暂无可用图片，请上传直播参考图。</p>');
+      hydrateImages(modal);
+    }
+    if (action === "use-role-image") {
+      draft.referenceId = id;
+      dirty = true;
+      closeModal();
+      render();
+    }
     if (action === "pick-image") document.getElementById("image-file").click();
     if (action === "pick-voice") document.getElementById("voice-file").click();
     if (action === "expand-persona") {
@@ -970,7 +970,7 @@
     }
     if (action === "try-voice") {
       if (!draft.voice) throw new Error("请先选择音色");
-      const asset = data.assets.find(item => item.id === draft.voice && item.kind === "audio");
+      const asset = [...data.assets, ...draft.pendingAssets].find(item => item.id === draft.voice && item.kind === "audio");
       if (asset) {
         const src = await assetUrl(asset);
         openModal("试听音色样本", `<p class="hint spaced">${h(asset.name)}</p><audio class="sample-player" controls autoplay src="${h(src)}"></audio>`);
@@ -983,7 +983,7 @@
       validateCue(draft.trialSpeech, draft.trialAction);
       if (draft.trialSpeech.trim() && !draft.voice) throw new Error("请先选择音色");
       speak(draft.trialSpeech, draft.voice);
-      setContent("trial-result", `<strong>彩排试播</strong>${draft.trialSpeech.trim() ? `<br>台词　${h(draft.trialSpeech)}` : ""}
+      setContent("trial-result", `<strong>角色试播</strong>${draft.trialSpeech.trim() ? `<br>台词　${h(draft.trialSpeech)}` : ""}
         ${draft.trialAction.trim() ? `<br>动作　${h(draft.trialAction)}` : ""} ${btn("停止试播", "stop-trial", { cls: "small" })}`);
     }
     if (action === "stop-trial") {
@@ -1082,7 +1082,7 @@
       if (action === "cue-add") document.getElementById(`speech-${segment.cues.length - 1}`)?.focus();
     }
     if (action === "choose-clip") {
-      const assets = roleVideos(data, draft.roleVersionId);
+      const assets = roleVideos(data, draft.roleId);
       openModal("从素材库选择视频", `<div class="stack">${assets.map(asset =>
         btn(`${h(asset.name)} · ${clock(asset.duration)}`, "use-clip", { id: asset.id })).join("") ||
         '<p class="hint">请选择直播角色，并在该角色的素材库上传视频。</p>'}</div>`);
@@ -1095,9 +1095,9 @@
     }
     if (action === "preview-clip") await previewVideo(segment.assetId);
     if (action === "save-program") saveProgram();
-    if (action === "rehearse-program") {
+    if (action === "launch-program") {
       if (runtime.active) {
-        if (runtime.session.program.id !== draft.id) throw new Error("已有其他节目正在彩排，请先结束场次");
+        if (runtime.session.program.id !== draft.id) throw new Error("已有其他节目正在播出或准备，请先结束场次");
         if (dirty && !window.confirm("当前场次仍使用已保存版本。放弃本页修改并进入导播台？")) return;
         dirty = false;
         go(`#director/${draft.id}`);
@@ -1110,16 +1110,25 @@
 
   function directorAction(action, id) {
     const s = runtime.session;
-    if (action === "prepare-rehearsal") prepare("rehearsal");
-    if (action === "prepare-formal") prepare("formal");
-    if (action === "preflight") showPreflight();
+    if (action === "prepare-formal") prepare();
     if (action === "open-stage") openStage();
-    if (action === "pick-appearance") document.getElementById(id)?.click();
-    if (action === "toggle-check") runtime.check(id, !s.checks[id]);
-    if (action === "start" && canStart()) {
-      closeModal();
+    if (action === "check-sound" && s?.phase === "ready" && s.checks.source)
+      sendStage({ from: "workbench", type: "speak", text: "你好，这是节目窗口的声音。", voice: s.role.voice });
+    if (action === "pick-appearance") document.getElementById("director-appearance-file").click();
+    if (action === "use-appearance") updateAppearance(directorAppearance(), id);
+    if (action === "return-setup" && s.phase === "ready") {
+      runtime.cancelPreparation();
+      popup?.close();
+    }
+    if (action === "start" && runtime.canStart) {
+      sendStage({ from: "workbench", type: "stop-speech" });
       runtime.start();
       rememberInteraction(s);
+      if (account.demo) for (const input of [
+        { type: "comment", viewer: "迟点睡", text: "刚下班，今天有点累。" },
+        { type: "gift", viewer: "迟点睡", gift: "玫瑰", quantity: 2, unitDiamonds: 50 },
+        { type: "entry", viewer: "晚归的猫", viewerLevel: 21 },
+      ]) runtime.addEvent(input);
     }
     if (action === "advance") runtime.setAdvance(!s.automatic);
     if (action === "target") {
@@ -1134,7 +1143,7 @@
       drawEvents();
     }
     if (action === "auto-response") runtime.setAutoReplies(!s.autoReplies);
-    if (action === "end" && window.confirm(s.mode === "formal" ? "确认结束这场模拟直播？" : "确认结束本场彩排？")) {
+    if (action === "end" && window.confirm("确认已在直播伴侣收播，结束 PersonaFlow 场次？")) {
       sendStage({ from: "workbench", type: "stop-speech" });
       runtime.end();
       popup?.close();
@@ -1160,14 +1169,12 @@
         }
         return;
       }
-      if (action === "role-history") return showHistory(data.roles.find(item => item.id === id));
-      if (action === "select-role-version") return showHistory(historyRecord, id);
       if (action === "logout" && verifyAccountSwitch()) {
         signOut();
         switchAccount("");
         return;
       }
-      if (route[0] === "role") await roleAction(action);
+      if (route[0] === "role") await roleAction(action, id);
       if (route[0] === "library") await libraryAction(action, id);
       if (route[0] === "program") await programAction(action, id);
       if (route[0] === "director") directorAction(action, id);
@@ -1188,6 +1195,16 @@
 
   modal.addEventListener("submit", async event => {
     const form = event.target;
+    if (form.id === "asset-form") {
+      event.preventDefault();
+      const submit = form.querySelector("[type=submit]");
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try { await saveLibraryAsset(form); }
+      catch (error) { if (modal.contains(form)) notice(error.message); }
+      finally { submit.disabled = false; }
+      return;
+    }
     if (form.id !== "account-form") return;
     event.preventDefault();
     const submit = form.querySelector("[type=submit]");
@@ -1201,36 +1218,6 @@
       const status = form.querySelector("#account-error");
       status.textContent = error.message;
     } finally { submit.disabled = false; }
-  });
-
-  view.addEventListener("submit", event => {
-    if (event.target.id !== "test-event") return;
-    event.preventDefault();
-    const type = document.getElementById("test-type").value;
-    const viewer = type === "follow" || type === "entry" ? `晚归的猫 ${++testViewer}` : "迟点睡";
-    const comment = document.getElementById("comment");
-    const input = { type, viewer };
-    if (type === "comment") {
-      input.text = comment.value.trim();
-      if (!input.text) return notice("请先填写一条测试评论");
-      comment.value = "";
-    } else if (type === "gift") {
-      input.quantity = Number(document.getElementById("test-quantity").value);
-      if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 100000) return notice("数量须为 1～100000 的整数");
-      input.gift = document.getElementById("test-gift-name").value.trim();
-      if (!input.gift) return notice("请填写礼物名称");
-      try { input.unitDiamonds = optionalInteger("test-diamonds", "单个礼物价值"); }
-      catch (error) { return notice(error.message); }
-    } else if (type === "entry") {
-      try { input.viewerLevel = optionalInteger("test-level", "进场观众等级"); }
-      catch (error) { return notice(error.message); }
-    } else if (type === "like") {
-      input.viewer = document.getElementById("test-liker").value.trim();
-      input.totalLikes = Number(document.getElementById("test-total-likes").value);
-      if (!input.viewer || !Number.isSafeInteger(input.totalLikes) || input.totalLikes < 1)
-        return notice("请输入通知中的观众昵称和累计赞数");
-    }
-    runtime.addEvent(input);
   });
 
   window.addEventListener("hashchange", navigate);
