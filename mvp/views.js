@@ -216,7 +216,18 @@
     element.innerHTML = timeline(program, index, assets);
   }
 
-  function ruleList(rules, assets) {
+  function ruleSummary(rule, readOnly) {
+    if (rule.mode === "model") {
+      const instruction = rule.instruction || (readOnly ? "按角色人设和当前段落生成回应" : "");
+      return `<p class="rule-summary">${readOnly ? "<strong>回应提示</strong> · " : ""}${h(instruction)}</p>`;
+    }
+    if (rule.mode !== "fixed") return "";
+    const parts = [["台词", rule.speech], ["动作", rule.action]].filter(([, value]) => value);
+    if (readOnly) return parts.map(([label, value]) => `<p class="rule-summary"><strong>${label}</strong> · ${h(value)}</p>`).join("");
+    return `<p class="rule-summary">${h(parts.map(([, value]) => value).join(" · "))}</p>`;
+  }
+
+  function ruleList(rules, assets, readOnly = false) {
     return rules.map((rule, index) => `<article class="rule-row">
       <div class="between"><strong>${eventTypes[rule.type]}${rule.match ? ` · ${h(rule.match)}` : ""}</strong>${pill(rule.enabled ? "已启用" : "已停用", rule.enabled ? "good" : "")}</div>
       ${rule.title ? `<small class="hint">${h(rule.title)}</small>` : ""}
@@ -224,11 +235,18 @@
         rule.assetId ? (rule.mode === "fixed" && (rule.speech || rule.action) ? "指定台词／动作 + 预制视频" : "播放预制视频") : "指定台词／动作"}</p>
       ${rule.type === "gift" && rule.minGiftDiamonds != null ? `<small class="hint">单个礼物 ≥ ${h(rule.minGiftDiamonds)} 钻石</small>` : ""}
       ${rule.type === "entry" && rule.entryLevelAbove != null ? `<small class="hint">观众等级高于 ${h(rule.entryLevelAbove)} 级</small>` : ""}
-      <p class="rule-summary">${h(rule.mode === "model" ? rule.instruction : rule.mode === "fixed" ?
-        [rule.speech, rule.action].filter(Boolean).join(" · ") : "")}</p>
+      ${ruleSummary(rule, readOnly)}
       ${rule.assetId ? `<p class="hint">预制视频 · ${h(assets.find(asset => asset.id === rule.assetId)?.name ?? "待选择")}</p>` : ""}
-      <div class="buttons">${btn("编辑", "edit-rule", { id: rule.id, cls: "small" })}${btn("上移", "rule-up", { id: rule.id, cls: "small", disabled: index === 0 })}${btn("移除", "remove-rule", { id: rule.id, cls: "small ghost" })}</div>
+      ${readOnly ? "" : `<div class="buttons">${btn("编辑", "edit-rule", { id: rule.id, cls: "small" })}${btn("上移", "rule-up", { id: rule.id, cls: "small", disabled: index === 0 })}${btn("移除", "remove-rule", { id: rule.id, cls: "small ghost" })}</div>`}
     </article>`).join("") || '<p class="hint spaced">还没有触发规则。</p>';
+  }
+
+  function interactionPolicyDetails(policy, assets) {
+    return `<div class="policy-details">
+      <p class="hint">全局规则按列表顺序匹配。段落节目单按节目编排执行。</p>
+      <p class="hint"><strong>跳过的评论关键词</strong> · ${h(policy.skip?.trim() || "未设置")}</p>
+      ${ruleList(policy.rules, assets, true)}
+    </div>`;
   }
 
   function interactionEditor(program, menuId, assets) {
@@ -314,5 +332,5 @@
       </div>`;
   }
 
-  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, programsList, programEditor, libraryView, ruleEditor, refreshTimeline, directorView });
+  Object.assign(globalThis.PersonaFlowMvp, { btn, pill, heading, rolesList, roleEditor, programsList, programEditor, libraryView, ruleEditor, interactionPolicyDetails, refreshTimeline, directorView });
 })();

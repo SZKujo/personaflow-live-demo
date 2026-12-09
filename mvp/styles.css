@@ -156,6 +156,7 @@ button.segment-row.dragging { opacity: .5; }
 .rule-row { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .rule-row:last-child { border: 0; }
 .rule-summary { font-size: 13px; margin: 7px 0; }
+.policy-details .rule-summary { white-space: pre-wrap; }
 .empty { padding: 23px 16px; color: var(--muted); }
 .message { padding: 10px 13px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .message p { margin-top: 5px; font-size: 13px; }

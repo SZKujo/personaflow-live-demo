@@ -2,14 +2,14 @@
   "use strict";
 
   const {
-    STAGE_CHANNEL, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
+    STAGE_CHANNEL, STAGE_SIZE, accountKey, assetUrl, clone, clock, currentAccount, authenticate, signInDemo, signOut,
     getDuration, getRole, html: h, importAsset, keywordTerms, loadData, makeId, newCue, newInteraction,
     newRule, newSegment, availableToRole, roleReferenceId, roleVideos, programVideoIds,
     saveData, segmentLabels, speak, connectStage, triggerUsesCount, voices,
   } = globalThis.PersonaFlowMvp;
   const { StageSurface } = globalThis.PersonaFlowMvp;
   const { BroadcastSession } = globalThis.PersonaFlowMvp;
-  const { btn, directorView, libraryView, pill, programEditor, programsList, refreshTimeline, roleEditor, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
+  const { btn, directorView, interactionPolicyDetails, libraryView, pill, programEditor, programsList, refreshTimeline, roleEditor, rolesList, ruleEditor } = globalThis.PersonaFlowMvp;
 
   const view = document.querySelector("#view");
   const modal = document.querySelector("#modal");
@@ -691,13 +691,14 @@
   function openStage() {
     if (popup && !popup.closed) {
       popup.focus();
+      sendStage({ from: "workbench", type: "fit-window" });
       publishStage();
       return;
     }
     const url = new URL("stage.html", location.href);
     url.searchParams.set("channel", channelName);
     url.hash = "";
-    popup = window.open(url, channelName, "popup,width=405,height=720");
+    popup = window.open(url, channelName, `popup,width=${STAGE_SIZE.width},height=${STAGE_SIZE.height}`);
     if (!popup) notice("请允许弹出窗口后重试");
   }
 
@@ -755,14 +756,22 @@
     const option = (id, name) => `<option value="${h(id)}"${id === chosen ? " selected" : ""}>${h(name)}</option>`;
     return `<section class="check-section strategy-choice">
       <label class="field-label" for="session-interaction">本场互动策略</label>
-      <select id="session-interaction">
+      <div class="inline-field"><select id="session-interaction">
         ${option("program", `${policyLabel(s.program.interaction, s.program.name)}（当前节目）`)}
         ${option("default", "内置默认策略")}
         ${history.length ? `<optgroup label="该角色使用记录">${history.map(item => option(item.id, historyLabel(item))).join("")}</optgroup>` : ""}
         ${previous.length ? `<optgroup label="该角色的其他节目">${previous.map(item => option(item.id, policyLabel(item.interaction, item.name))).join("")}</optgroup>` : ""}
-      </select>
+      </select><button type="button" data-action="show-session-policy" aria-haspopup="dialog">查看策略详情</button></div>
       <p class="hint" id="strategy-detail">${strategyDetail(s)}</p><p class="hint">段落节目单按节目编排执行。</p>
     </section>`;
+  }
+
+  function showSessionPolicy() {
+    const setup = directorAppearance();
+    const selected = document.getElementById("session-interaction")?.selectedOptions[0];
+    if (!setup || !selected) return;
+    openModal("本场互动策略详情",
+      `<section aria-label="已选策略"><h3>${h(selected.textContent)}</h3>${interactionPolicyDetails(sessionPolicy(setup), data.assets)}</section>`);
   }
 
   function updateAppearance(s, assetId) {
@@ -1149,6 +1158,7 @@
   function directorAction(action, id) {
     const s = runtime.session;
     if (action === "prepare-formal") prepare();
+    if (action === "show-session-policy") showSessionPolicy();
     if (action === "open-stage") openStage();
     if (action === "check-sound" && s?.phase === "ready" && s.checks.source)
       sendStage({ from: "workbench", type: "speak", text: "你好，这是节目窗口的声音。", voice: s.role.voice });

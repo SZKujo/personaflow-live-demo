@@ -4,6 +4,7 @@
   const STORE_KEY = "personaflow-mvp-v1";
   const SESSION_KEY = "personaflow-mvp-rehearsal-v1";
   const STAGE_CHANNEL = "personaflow-mvp-stage-v1";
+  const STAGE_SIZE = { width: 405, height: 720 };
 
   const makeId = () => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
   const clone = value => structuredClone(value);
@@ -367,7 +368,7 @@
   }
 
   globalThis.PersonaFlowMvp = {
-    SESSION_KEY, STAGE_CHANNEL, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, keywordTerms, newRule, newInteraction,
+    SESSION_KEY, STAGE_CHANNEL, STAGE_SIZE, makeId, clone, html, clock, voices, segmentLabels, eventTypes, triggerUsesCount, keywordTerms, newRule, newInteraction,
     newCue, newSegment, normalizeProgram, accountKey, loadData, saveData, getRole, availableToRole, roleReferenceId, roleVideos, programVideoIds,
     getDuration, assetUrl, importAsset, speak, connectStage,
   };
