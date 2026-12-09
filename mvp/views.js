@@ -292,21 +292,24 @@
       <div class="director" id="director-monitor" hidden>
         ${panel("节目预览", '<div class="stage-wrap"><div class="stage" id="director-stage"></div></div><div class="panel-body" id="preview-caption"></div>', '<span id="source-badge"></span>')}
         <div class="director-side">
+          ${panel('<span id="control-title">播出进度</span>', '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons"></div></div>', '<span id="advance-badge"></span>')}
           <div id="live-direction" hidden>
             ${panel("导播指令", `<form id="live-direction-form" class="panel-body stack">
               <p class="hint" id="live-direction-hint" aria-live="polite"></p>
-              ${field("给主播的调整指令", area("live-direction-text", "", 'rows="2" required maxlength="500" aria-describedby="live-direction-hint" placeholder="例如：把话题拉回周末计划，问问大家想怎么过周末。"'), "live-direction-text")}
+              ${field("给主播的调整指令", area("live-direction-text", "", 'rows="2" required maxlength="500" aria-describedby="live-direction-hint" placeholder="例如：把话题拉回周末计划。"'), "live-direction-text")}
               <div class="buttons"><button class="primary small" type="submit">应用指令</button>
                 ${btn("清除当前指令", "clear-live-direction", { cls: "small", disabled: true })}</div>
               <p id="live-direction-status" class="hint direction-status" role="status"></p>
             </form>`)}
           </div>
-          ${panel('<span id="control-title">播出进度</span>', '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons spaced"></div><div id="run-segments"></div></div>', '<span id="advance-badge"></span>')}
-          <div id="interaction-monitor">
-            ${panel("实时互动", `<div class="buttons filters">
-              ${btn("全部", "filter", { id: "all", cls: "small" })}${Object.entries(eventTypes).map(([type, label]) => btn(label, "filter", { id: type, cls: "small" })).join("")}
-            </div><div class="message-list" id="events"></div>`, '<span id="response-control"></span>')}
+          <div id="live-timeline" hidden>
+            ${panel("节目时间轴", '<div id="run-segments"></div>', '<span id="jump-control"></span>')}
           </div>
+        </div>
+        <div id="interaction-monitor" hidden>
+          ${panel("实时互动", `<div class="buttons filters">
+            ${btn("全部", "filter", { id: "all", cls: "small" })}${Object.entries(eventTypes).map(([type, label]) => btn(label, "filter", { id: type, cls: "small" })).join("")}
+          </div><div class="message-list" id="events" tabindex="0" aria-label="直播间互动消息"></div>`, '<div class="buttons" id="response-control"></div>')}
         </div>
       </div>`;
   }

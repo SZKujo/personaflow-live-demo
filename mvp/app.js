@@ -861,7 +861,9 @@
     const monitor = document.getElementById("director-monitor");
     monitor.hidden = step === 0;
     monitor.classList.toggle("capture", step === 1);
+    monitor.classList.toggle("on-air", step === 2);
     document.getElementById("interaction-monitor").hidden = step !== 2;
+    document.getElementById("live-timeline").hidden = phase !== "running";
     drawDirection(step, current);
     if (step === 0) {
       const appearance = directorAppearance();
@@ -920,12 +922,19 @@
       btn("下一段", "next", { disabled: s.index >= s.program.segments.length - 1 }) +
       (s.attention ? btn("重试本段", "retry-segment") : "") : "";
     setContent("director-controls", controls);
-    setContent("run-segments", running ? s.program.segments.map((item, index) =>
+    setContent("jump-control", running
+      ? btn("跳转到选中段落", "jump", { cls: "small", disabled: s.index === selectedTarget }) : "");
+    const timeline = document.getElementById("run-segments");
+    timeline.innerHTML = running ? s.program.segments.map((item, index) =>
       `<button type="button" class="segment-row run-row${index === selectedTarget ? " selected" : ""}"
-        data-action="target" data-id="${index}" aria-pressed="${index === selectedTarget}">
+        data-action="target" data-id="${index}" aria-pressed="${index === selectedTarget}"${index === s.index ? ' aria-current="step"' : ""}>
         <strong>${h(item.name)}</strong>${pill(index === s.index ? "正在播" : index === s.index + 1 ? "下一段" : index < s.index ? "已过" : "待播", index === s.index ? "good" : "")}
-      </button>`).join("") +
-      btn("跳转到选中段落", "jump", { disabled: s.index === selectedTarget }) : "");
+      </button>`).join("") : "";
+    if (running && timeline.dataset.visit !== s.visit) {
+      timeline.dataset.visit = s.visit;
+      const currentRow = timeline.querySelector('[aria-current="step"]');
+      if (currentRow) timeline.scrollTop = currentRow.offsetTop - timeline.clientHeight / 3;
+    }
     const enabled = runtime.interactionEnabled();
     const accepts = enabled && runtime.canRespond();
     setContent("response-control", (account.demo ? pill("示例事件") : "") + (enabled && running ? btn(s.autoReplies ? "暂停自主回应" : "恢复自主回应",

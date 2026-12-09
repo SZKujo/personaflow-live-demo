@@ -85,7 +85,13 @@ input[type=checkbox] { accent-color: var(--accent); }
 .director-side { display: grid; gap: 13px; min-width: 0; }
 .direction-status { overflow-wrap: anywhere; white-space: pre-wrap; padding: 7px 9px; background: var(--input); border-radius: 5px; }
 .director.capture { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.director.capture #director-controls { margin-bottom: 13px; }
+#director-controls:not(:empty) { margin-top: 8px; }
 #director-stage { width: min(100%, 360px, max(220px, calc((100dvh - 230px) * 9 / 16))); }
+#run-segments { position: relative; max-height: 240px; overflow: auto; overscroll-behavior: contain; }
+button.segment-row.run-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
+.run-row strong { overflow-wrap: anywhere; }
+.run-row[aria-current=step] { color: var(--accent); }
 .live-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; margin: 0 0 14px; list-style: none; gap: 5px; }
 .live-steps li { display: flex; align-items: center; gap: 7px; padding: 10px 12px; border-radius: 6px; background: var(--surface); color: var(--muted); }
 .live-steps li > span { display: grid; place-items: center; width: 23px; height: 23px; flex: 0 0 23px; border-radius: 50%; border: 1px solid currentColor; }
@@ -184,7 +190,52 @@ dialog::backdrop { background: #07080ac0; }
   .main, .top { padding: 14px; }
   .top { flex-wrap: wrap; }
   .director, .director.capture, .two, .flow { grid-template-columns: minmax(0, 1fr); }
+  .director.on-air #interaction-monitor { grid-row: 2; }
   .segment-row { gap: 5px; }
 }
-button.segment-row.run-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
-#run-segments > button:last-child:not(.run-row) { width: 100%; margin-top: 9px; }
+@media (min-width: 721px) and (max-width: 959px) {
+  .director.on-air #interaction-monitor { grid-area: 1 / 2; }
+  .director.on-air .director-side { grid-column: 1 / -1; }
+}
+@media (min-width: 960px) {
+  .director.on-air { grid-template-columns: minmax(0, .97fr) minmax(0, 1.13fr) minmax(0, 1fr); }
+}
+@media (min-width: 960px) and (min-height: 650px) {
+  .work:has(.director.on-air) {
+    display: flex; flex-direction: column; height: 100dvh;
+  }
+  .work:has(.director.on-air) .top { min-height: 56px; flex: none; }
+  .main:has(.director.on-air) {
+    flex: 1; min-height: 0; margin: 0 auto; padding: 14px clamp(12px, 1.55vw, 24px);
+    display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+    align-items: center; gap: 12px 14px;
+  }
+  .main:has(.director.on-air) :is(.heading, #session-summary) { margin: 0; }
+  .main:has(.director.on-air) .heading h1 {
+    font-size: 26px; max-width: min(42vw, 520px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .main:has(.director.on-air) :is(#live-steps, #director-setup) { display: none; }
+  .director.on-air { grid-column: 1 / -1; align-self: stretch; align-items: stretch; min-height: 0; }
+  .on-air :is(.director-side, #interaction-monitor, #live-timeline) { min-height: 0; }
+  .on-air .director-side { grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; }
+  .on-air :is(#interaction-monitor, #live-timeline) > .panel { display: flex; flex-direction: column; height: 100%; }
+  .on-air :is(.panel-header, .filters) { flex-shrink: 0; }
+  .on-air .panel-header { min-height: 42px; padding: 8px 12px; }
+  .on-air .panel-body { padding: 10px 12px; }
+  .on-air > .panel:first-child { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .on-air .stage-wrap { container-type: size; display: grid; place-items: center; padding: 8px; }
+  .on-air #director-stage { width: min(100cqw, 360px, calc(100cqh * 9 / 16)); }
+  .on-air #preview-caption { max-height: 82px; overflow: auto; overflow-wrap: anywhere; }
+  .on-air #progress .hint { max-height: 43px; overflow: auto; }
+  .on-air .message-list, .on-air #run-segments { flex: 1; max-height: none; min-height: 0; }
+  .on-air button.run-row { padding: 7px 12px; }
+  .on-air .filters { gap: 5px; }
+  .on-air .filters .small { padding-inline: 4px; }
+  .on-air #live-direction-form { gap: 6px; }
+  .on-air #live-direction-form .hint, .on-air #live-direction-form .field { margin: 0; }
+  .on-air #live-direction-form .field-label {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .on-air #live-direction-text { min-height: 52px; height: 52px; resize: none; }
+  .on-air .direction-status { max-height: 54px; overflow: auto; }
+}
