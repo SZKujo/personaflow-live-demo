@@ -293,6 +293,9 @@
         ${panel("节目预览", '<div class="stage-wrap"><div class="stage" id="director-stage"></div></div><div class="panel-body" id="preview-caption"></div>', '<span id="source-badge"></span>')}
         <div class="director-side">
           ${panel('<span id="control-title">播出进度</span>', '<div class="panel-body"><div id="progress"></div><div id="director-controls" class="buttons"></div></div>', '<span id="advance-badge"></span>')}
+          <div id="live-timeline" hidden>
+            ${panel("节目时间轴", '<div id="run-segments"></div>', '<span id="jump-control"></span>')}
+          </div>
           <div id="live-direction" hidden>
             ${panel("导播指令", `<form id="live-direction-form" class="panel-body stack">
               <p class="hint" id="live-direction-hint" aria-live="polite"></p>
@@ -301,9 +304,6 @@
                 ${btn("清除当前指令", "clear-live-direction", { cls: "small", disabled: true })}</div>
               <p id="live-direction-status" class="hint direction-status" role="status"></p>
             </form>`)}
-          </div>
-          <div id="live-timeline" hidden>
-            ${panel("节目时间轴", '<div id="run-segments"></div>', '<span id="jump-control"></span>')}
           </div>
         </div>
         <div id="interaction-monitor" hidden>

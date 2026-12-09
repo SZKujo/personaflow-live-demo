@@ -217,7 +217,9 @@ dialog::backdrop { background: #07080ac0; }
   .main:has(.director.on-air) :is(#live-steps, #director-setup) { display: none; }
   .director.on-air { grid-column: 1 / -1; align-self: stretch; align-items: stretch; min-height: 0; }
   .on-air :is(.director-side, #interaction-monitor, #live-timeline) { min-height: 0; }
-  .on-air .director-side { grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; }
+  .on-air .director-side { display: flex; flex-direction: column; gap: 10px; }
+  .on-air .director-side > :not(#live-timeline) { flex-shrink: 0; }
+  .on-air #live-timeline { flex: 1; }
   .on-air :is(#interaction-monitor, #live-timeline) > .panel { display: flex; flex-direction: column; height: 100%; }
   .on-air :is(.panel-header, .filters) { flex-shrink: 0; }
   .on-air .panel-header { min-height: 42px; padding: 8px 12px; }
