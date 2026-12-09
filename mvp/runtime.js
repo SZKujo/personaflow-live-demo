@@ -17,6 +17,18 @@
     return "说到这个话题，你最近有没有遇到一件印象特别深的小事？";
   }
 
+  function demoDirectedCue({ directorInstruction, topic }) {
+    const directions = [
+      [/周末|休息日/, "这个周末如果能留半天给自己，你最想做什么？"],
+      [/下班|放松|通勤/, "大家下班后，有没有一件做完就觉得轻松一点的小事？"],
+      [/电影|影视/, "最近有没有哪部电影，让你看完还想和朋友聊两句？"],
+      [/音乐|歌曲|歌单/, "最近你们都在循环听哪首歌？"],
+    ];
+    const question = directions.find(([pattern]) => pattern.test(directorInstruction))?.[1] ||
+      (topic ? topicOpening(topic) : "我们聊点生活里的事吧，今天有没有哪一刻让你心情好一点？");
+    return { speech: `我们先聊回刚才的话题吧。${question}`, action: "轻轻点头，看向镜头。" };
+  }
+
   function restore(key) {
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
@@ -121,6 +133,7 @@
 
     enter(index) {
       const s = this.session;
+      s.directorInstruction = null;
       for (const event of s.events) {
         if (["waiting", "manual", "playing"].includes(event.status)) event.status = "display";
       }
@@ -173,6 +186,31 @@
     canRespond() {
       const s = this.session;
       return s?.phase === "running" && this.interactionEnabled() && !(s.automatic && this.atLimit);
+    }
+
+    get canDirect() {
+      const s = this.session;
+      const segment = this.segment;
+      return s?.phase === "running" && s.checks.source && segment.type === "live" && !s.attention &&
+        !(s.automatic && this.atLimit) && (segment.scriptMode === "topic" ||
+          (segment.globalInteraction !== false && s.program.interaction.rules.some(rule => rule.enabled && rule.mode === "model")));
+    }
+
+    setDirectorInstruction(value) {
+      if (!this.canDirect) throw new Error("当前段落暂不可发送导播指令");
+      const text = value.trim();
+      if (!text || text.length > 500) throw new Error("请输入 1～500 字的导播指令");
+      const s = this.session;
+      if (s.directorInstruction?.text === text && !s.directorInstruction.applied) return;
+      s.directorInstruction = { text, applied: false };
+      this.commit();
+      this.tick();
+    }
+
+    clearDirectorInstruction() {
+      if (!this.session?.directorInstruction) return;
+      this.session.directorInstruction = null;
+      this.commit();
     }
 
     matchTrigger(input) {
@@ -257,8 +295,8 @@
     }
 
     get modelContext() {
-      const { role, topic, context } = this.session;
-      return { persona: role.persona, topic, lastPlayedVideo: context.lastPlayedVideo };
+      const { role, topic, context, directorInstruction } = this.session;
+      return { persona: role.persona, topic, lastPlayedVideo: context.lastPlayedVideo, directorInstruction: directorInstruction?.text };
     }
 
     mediaError(visit) {
@@ -284,9 +322,11 @@
       const rule = event.rule ?? {};
       if (rule.mode === "clip") return { assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
       if (rule.mode === "fixed") return { speech: rule.speech, action: rule.action, assetId: rule.assetId, mediaSeconds: rule.mediaSeconds };
-      const { topic, lastPlayedVideo } = this.modelContext;
+      const context = this.modelContext;
+      const { topic, lastPlayedVideo } = context;
       const mode = rule.replyMode;
       if (event.type === "comment") {
+        if (context.directorInstruction) return demoDirectedCue(context);
         return {
           speech: lastPlayedVideo && /刚才|片段|视频|节目/.test(event.text)
             ? `${event.viewer}，刚才播的是「${lastPlayedVideo.name}」。${lastPlayedVideo.description}`
@@ -303,7 +343,8 @@
         entry: `欢迎${event.viewer}进来坐坐。`,
       };
       return {
-        speech: mode === "action" ? "" : speech[event.type],
+        speech: mode === "action" ? "" : context.directorInstruction
+          ? `${speech[event.type]}${demoDirectedCue(context).speech}` : speech[event.type],
         action: mode === "speech" ? "" : "微笑着朝镜头轻挥手。",
       };
     }
@@ -314,6 +355,9 @@
       if (kind === "script" && cue.type === "topic") {
         s.topic = cue.topic;
         cue = { speech: topicOpening(cue.topic), action: "放松坐姿，稍稍前倾。" };
+      }
+      if (s.directorInstruction && (kind === "director" || (kind === "reply" && event.rule?.mode === "model"))) {
+        s.directorInstruction.applied = true;
       }
       const prelude = cue.assetId && (cue.speech || cue.action);
       const assetId = prelude ? "" : cue.assetId;
@@ -377,7 +421,9 @@
       const automatic = prior === "script" || !nextCue
         ? eligible.findLast(event => event.menu) ?? eligible.at(-1) : undefined;
       const reply = !due && automatic;
-      if (reply) this.beginTask("reply", this.createReply(reply), reply);
+      const redirect = segment.scriptMode === "topic" && s.directorInstruction && !s.directorInstruction.applied && this.canDirect;
+      if (redirect) this.beginTask("director", demoDirectedCue(this.modelContext));
+      else if (reply) this.beginTask("reply", this.createReply(reply), reply);
       else if (nextCue) this.beginTask("script", nextCue);
       else if (due) this.enter(s.index + 1);
       else if (changed) this.commit();
@@ -387,6 +433,7 @@
       if (!this.active) return;
       this.session.phase = "ended";
       this.session.task = null;
+      this.session.directorInstruction = null;
       for (const event of this.session.events) {
         if (["playing", "waiting", "manual"].includes(event.status)) event.status = "cancelled";
       }

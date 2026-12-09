@@ -822,6 +822,34 @@
       button.setAttribute("aria-pressed", String(button.dataset.id === filter)));
   }
 
+  function drawDirection(step, session) {
+    const panel = document.getElementById("live-direction");
+    panel.hidden = step !== 2;
+    if (panel.hidden) return;
+
+    const form = document.getElementById("live-direction-form");
+    const input = document.getElementById("live-direction-text");
+    const canDirect = Boolean(runtime.canDirect);
+    const instruction = session.directorInstruction;
+    if (form.dataset.visit !== session.visit) {
+      form.dataset.visit = session.visit;
+      input.value = "";
+    }
+    input.disabled = !canDirect;
+    form.querySelector('[type="submit"]').disabled = !canDirect;
+    form.querySelector('[data-action="clear-live-direction"]').disabled = !instruction;
+    const hint = document.getElementById("live-direction-hint");
+    const message = !session.checks.source ? "请先打开节目窗口。"
+      : !canDirect ? "仅在主题发挥或可自主回应的实时段内可用。"
+      : runtime.segment.scriptMode === "topic" ? "当前内容结束后，主播按指令接回话题。指令在本段有效。"
+      : "下次模型自主回应时使用。指令在本段有效。";
+    if (hint.textContent !== message) hint.textContent = message;
+    const status = document.getElementById("live-direction-status");
+    const text = instruction ? `${instruction.applied ? "已用于生成" : "等待生成"} · ${instruction.text}` : "";
+    if (status.textContent !== text) status.textContent = text;
+    status.hidden = !text;
+  }
+
   function drawDirector() {
     if (!surface || !document.getElementById("session-summary")) return;
     const s = runtime.session;
@@ -834,6 +862,7 @@
     monitor.hidden = step === 0;
     monitor.classList.toggle("capture", step === 1);
     document.getElementById("interaction-monitor").hidden = step !== 2;
+    drawDirection(step, current);
     if (step === 0) {
       const appearance = directorAppearance();
       const busy = appearanceBusy(route[1]);
@@ -884,7 +913,7 @@
       <div class="time-track" aria-hidden="true"><i id="progress-bar"></i></div>
       <div id="limit-note" hidden>${pill("剧本继续演绎", "pending")} <small id="overtime" class="code-time"></small></div>
       ${segment.type === "live" && segment.scriptMode !== "topic" ? `<p class="hint">${Math.min(s.cursor, runtime.cues.length)} / ${runtime.cues.length} 条已完成</p>` : ""}
-      ${s.topic ? `<p class="hint">当前话题 · ${h(s.topic)}</p>` : ""}
+      ${s.topic ? `<p class="hint">段落主题 · ${h(s.topic)}</p>` : ""}
       ${s.attention ? `<p class="error">${h(s.attention)}</p>` : ""}
     ` : '<p class="muted spaced">时间轴已播完。请在直播伴侣收播，再结束场次。</p>');
     const controls = running ? btn(s.automatic ? "暂停推进" : "恢复自动", "advance") +
@@ -1143,6 +1172,7 @@
       drawEvents();
     }
     if (action === "auto-response") runtime.setAutoReplies(!s.autoReplies);
+    if (action === "clear-live-direction") runtime.clearDirectorInstruction();
     if (action === "end" && window.confirm("确认已在直播伴侣收播，结束 PersonaFlow 场次？")) {
       sendStage({ from: "workbench", type: "stop-speech" });
       runtime.end();
@@ -1218,6 +1248,17 @@
       const status = form.querySelector("#account-error");
       status.textContent = error.message;
     } finally { submit.disabled = false; }
+  });
+
+  view.addEventListener("submit", event => {
+    if (event.target.id !== "live-direction-form") return;
+    event.preventDefault();
+    const input = document.getElementById("live-direction-text");
+    try {
+      runtime.setDirectorInstruction(input.value);
+      input.value = "";
+      input.focus();
+    } catch (error) { notice(error.message); }
   });
 
   window.addEventListener("hashchange", navigate);

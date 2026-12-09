@@ -83,6 +83,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .flow { grid-template-columns: 1.12fr 1fr; }
 .director { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
 .director-side { display: grid; gap: 13px; min-width: 0; }
+.direction-status { overflow-wrap: anywhere; white-space: pre-wrap; padding: 7px 9px; background: var(--input); border-radius: 5px; }
 .director.capture { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 #director-stage { width: min(100%, 360px, max(220px, calc((100dvh - 230px) * 9 / 16))); }
 .live-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; margin: 0 0 14px; list-style: none; gap: 5px; }
